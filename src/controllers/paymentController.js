@@ -396,6 +396,132 @@ export const createPaymentSheet = async (req, res) => {
   }
 };
 
+// router.post('/createCheckoutSession', async (req, res) => {
+//   const { uid, packageId } = req.body;
+//   if (!uid || !packageId) {
+//     return res.status(400).json({ error: 'UID and packageId are required' });
+//   }
+
+//   try {
+//     // Fetch package details
+//     const pkg = await Package.findById(packageId);
+//     if (!pkg || pkg.status !== 'active') {
+//       return res.status(400).json({ error: 'Invalid or inactive package' });
+//     }
+
+//     const { name, price, type } = pkg;
+
+//     // Fetch or create Stripe customer
+//     let customerId;
+//     const userDoc = await admin.firestore().collection('users').doc(uid).get();
+//     if (userDoc.exists && userDoc.data().stripeCustomerId) {
+//       customerId = userDoc.data().stripeCustomerId;
+//     } else {
+//       const user = await admin.auth().getUser(uid);
+//       const customer = await stripe.customers.create({
+//         email: user.email,
+//         metadata: { firebaseUID: uid },
+//       });
+//       customerId = customer.id;
+//       await admin.firestore().collection('users').doc(uid).set(
+//         { stripeCustomerId: customerId },
+//         { merge: true }
+//       );
+//     }
+
+//     // Create Checkout Session
+//     const session = await stripe.checkout.sessions.create({
+//       payment_method_types: ['card'],
+//       line_items: [
+//         {
+//           price_data: {
+//             currency: 'usd',
+//             product_data: {
+//               name: name,
+//               metadata: { type: type, packageId: packageId },
+//             },
+//             unit_amount: price * 100, // Amount in cents
+//           },
+//           quantity: 1,
+//         },
+//       ],
+//       customer: customerId,
+//       mode: 'payment',
+//       success_url: `https://your-website.com/success?session_id={CHECKOUT_SESSION_ID}`,
+//       cancel_url: `https://your-website.com/cancel`,
+//     });
+
+//     // Send back the checkout session URL
+//     res.status(200).json({ checkoutUrl: session.url });
+//   } catch (err) {
+//     console.error('Stripe Checkout Session creation error:', err);
+//     res.status(500).json({ error: 'Checkout session creation failed' });
+//   }
+// });
+
+export const createCheckoutSession = async (req, res) => {
+  const { uid, packageId, successUrl, cancelUrl } = req.body;
+  if (!uid || !packageId || !successUrl || !cancelUrl) {
+    return res.status(400).json({ error: 'UID, packageId, successUrl, and cancelUrl are required' });
+  }
+
+  try {
+    // Fetch package details
+    const pkg = await Package.findById(packageId);
+    if (!pkg || pkg.status !== 'active') {
+      return res.status(400).json({ error: 'Invalid or inactive package' });
+    }
+
+    const { name, price, type } = pkg;
+
+    // Fetch or create Stripe customer
+    let customerId;
+    const userDoc = await admin.firestore().collection('users').doc(uid).get();
+    if (userDoc.exists && userDoc.data().stripeCustomerId) {
+      customerId = userDoc.data().stripeCustomerId;
+    } else {
+      const user = await admin.auth().getUser(uid);
+      const customer = await stripe.customers.create({
+        email: user.email,
+        metadata: { firebaseUID: uid },
+      });
+      customerId = customer.id;
+      await admin.firestore().collection('users').doc(uid).set(
+        { stripeCustomerId: customerId },
+        { merge: true }
+      );
+    }
+
+    // Create Checkout Session with dynamic URLs passed from the frontend
+    const session = await stripe.checkout.sessions.create({
+      payment_method_types: ['card'],
+      line_items: [
+        {
+          price_data: {
+            currency: 'usd',
+            product_data: {
+              name: name,
+              metadata: { type: type, packageId: packageId },
+            },
+            unit_amount: price, // Amount in cents
+          },
+          quantity: 1,
+        },
+      ],
+      customer: customerId,
+      mode: 'payment',
+      success_url: successUrl,  // Passed from frontend
+      cancel_url: cancelUrl,    // Passed from frontend
+    });
+
+    // Send back the checkout session URL
+    res.status(200).json({ checkoutUrl: session.url });
+  } catch (err) {
+    console.error('Stripe Checkout Session creation error:', err);
+    res.status(500).json({ error: 'Checkout session creation failed' });
+  }
+};
+
 export const payWithWallet = async (req, res) => {
   const { uid, packageId } = req.body;
   if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });

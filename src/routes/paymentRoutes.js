@@ -1,6 +1,7 @@
 import express from 'express';
 import { 
     // createCheckoutSession,
+    createCheckoutSession,
     // createPaymentIntent, 
     createPaymentSheet, 
     payWithWallet 
@@ -9,7 +10,7 @@ import {
 const router = express.Router();
 
 // router.post('/checkout', createCheckoutSession);
-// router.post('/create-payment-intent', createPaymentIntent);
+router.post('/checkout', createCheckoutSession);
 router.post('/create-payment-sheet', createPaymentSheet);
 router.post('/pay-with-wallet', payWithWallet); //{ uid, packageId }
 
