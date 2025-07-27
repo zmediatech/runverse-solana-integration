@@ -339,6 +339,62 @@ import Achievement from '../models/Achievement.js';
 import admin from '../config/firebase.js';
 import { allocateTokensToUser } from './blockchainController.js';
 
+export const createPaymentIntent = async (req, res) => {
+  const { uid, packageId } = req.body;
+
+  if (!uid || !packageId) {
+    return res.status(400).json({ error: 'UID and packageId are required' });
+  }
+
+  try {
+    // Fetch package details
+    const pkg = await Package.findById(packageId);
+    if (!pkg || pkg.status !== 'active') {
+      return res.status(400).json({ error: 'Invalid or inactive package' });
+    }
+
+    const { name, price, type } = pkg;
+
+    console.log(name, price)
+
+    // Fetch or create Stripe customer
+    let customerId;
+    const userDoc = await admin.firestore().collection('users').doc(uid).get();
+    if (userDoc.exists && userDoc.data().stripeCustomerId) {
+      customerId = userDoc.data().stripeCustomerId;
+    } else {
+      const user = await admin.auth().getUser(uid);
+      const customer = await stripe.customers.create({
+        email: user.email,
+        metadata: { firebaseUID: uid },
+      });
+      customerId = customer.id;
+      await admin.firestore().collection('users').doc(uid).set(
+        { stripeCustomerId: customerId },
+        { merge: true }
+      );
+    }
+
+    // Create Payment Intent
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: price, // Amount in cents
+      currency: 'usd',
+      customer: customerId,
+      metadata: { packageId, packageName: name, type },
+    });
+
+    // Send the Payment Intent client secret back to the frontend
+    res.status(200).json({
+      clientSecret: paymentIntent.client_secret,
+      price: price/100
+    });
+
+  } catch (err) {
+    console.error('Stripe Payment Intent creation error:', err);
+    res.status(500).json({ error: 'Payment intent creation failed' });
+  }
+};
+
 export const createPaymentSheet = async (req, res) => {
   const { uid, packageId } = req.body;
   if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });
@@ -522,57 +578,7 @@ export const createCheckoutSession = async (req, res) => {
   }
 };
 
-export const createPaymentIntent = async (req, res) => {
-  const { uid, packageId } = req.body;
 
-  if (!uid || !packageId) {
-    return res.status(400).json({ error: 'UID and packageId are required' });
-  }
-
-  try {
-    // Fetch package details
-    const pkg = await Package.findById(packageId);
-    if (!pkg || pkg.status !== 'active') {
-      return res.status(400).json({ error: 'Invalid or inactive package' });
-    }
-
-    const { name, price, type } = pkg;
-
-    // Fetch or create Stripe customer
-    let customerId;
-    const userDoc = await admin.firestore().collection('users').doc(uid).get();
-    if (userDoc.exists && userDoc.data().stripeCustomerId) {
-      customerId = userDoc.data().stripeCustomerId;
-    } else {
-      const user = await admin.auth().getUser(uid);
-      const customer = await stripe.customers.create({
-        email: user.email,
-        metadata: { firebaseUID: uid },
-      });
-      customerId = customer.id;
-      await admin.firestore().collection('users').doc(uid).set(
-        { stripeCustomerId: customerId },
-        { merge: true }
-      );
-    }
-
-    // Create Payment Intent
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: price * 100, // Amount in cents
-      currency: 'usd',
-      customer: customerId,
-      metadata: { packageId, packageName: name, type },
-    });
-
-    // Send the Payment Intent client secret back to the frontend
-    res.status(200).json({
-      clientSecret: paymentIntent.client_secret,
-    });
-  } catch (err) {
-    console.error('Stripe Payment Intent creation error:', err);
-    res.status(500).json({ error: 'Payment intent creation failed' });
-  }
-};
 
 export const payWithWallet = async (req, res) => {
   const { uid, packageId } = req.body;
