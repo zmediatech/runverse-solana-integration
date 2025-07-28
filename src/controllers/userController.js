@@ -8,6 +8,7 @@ import jwt from 'jsonwebtoken';
 import { createWallet } from './walletController.js'; // Import createWallet function
 import { allocateTokensToUser } from '../controllers/blockchainController.js'; // Import allocateTokensToUser function
 import { sendPushNotification, sendPushNotificationToMultipleDevices } from '../utils/sendPushNotification.js'; // Import sendPushNotification function
+import Map from '../models/Map.js';
 
 dotenv.config();
 
@@ -1077,46 +1078,54 @@ export async function updateUser(req, res) {
   const db = admin.firestore(); // Firestore instance
 
   try {
-    const { uid } = req.params; // Get user ID from URL parameters
-    const userData = req.body || {}; // Initialize userData as an empty object if req.body is not provided
+    const { uid } = req.params;
+    const userData = req.body || {};
 
     console.log('Uploaded file:', req.file);
     if (req.file) {
       const imageUrl = await uploadToWordPress(req.file);
-      userData.picture = imageUrl; // Save the image URL in userData
+      userData.picture = imageUrl;
       console.log('Image uploaded successfully:', imageUrl);
     }
 
-      
+    // Handle Firebase Auth status update
     if (userData.status) {
       try {
-        const disableUser = (userData.status === 'inactive' || userData.status === 'disabled'); // Assuming 'inactive' or 'disabled' means the user should be disabled in Auth
+        const disableUser = ['inactive', 'disabled'].includes(userData.status);
         await admin.auth().updateUser(uid, { disabled: disableUser });
         console.log(`Firebase Auth user ${uid} status updated to disabled: ${disableUser}`);
       } catch (authUpdateError) {
         console.error(`Error updating Firebase Auth user status for ${uid}:`, authUpdateError.message);
-        // Log the error but don't stop the Firestore update
       }
     }
 
-    // If gender, weight, and height are present, set status to active
+    // Auto-set status to 'active' if gender/weight/height are present
     if (userData.gender || userData.weight || userData.height) {
       userData.status = 'active';
     }
 
-    // Check if mapId is provided in the request and fetch map data if it exists
+    // If mapId is provided, fetch and serialize the map
     if (userData.mapId) {
-      const mapDoc = await db.collection('map').doc(userData.mapId).get();
-
-      if (!mapDoc.exists) {
-        return res.status(404).json({ error: 'Map not found' });
+      const map = await Map.findOne({ _id: userData.mapId }).lean();
+      if (!map) {
+        return res.status(404).json({ message: 'Map not found' });
       }
 
-      // Add the map data to the userData object
-      userData.map = mapDoc.data();
+      // Serialize the map to remove ObjectId and unsupported fields
+      userData.map = {
+        id: map._id.toString(),
+        name: map.name,
+        img: map.img,
+        area_type: map.area_type,
+        eventId: map.eventId?.toString?.() || map.eventId,
+        routes: map.routes || [],
+        coordinates: map.coordinates || [],
+        created_at: map.created_at?._seconds
+          ? map.created_at // Firestore-ready timestamp
+          : admin.firestore.Timestamp.fromDate(new Date(map.created_at)),
+      };
     }
 
-    // Update the user document in Firestore
     console.log('Updating user data:', userData);
     await db.collection('users').doc(uid).update(userData);
 
