@@ -354,8 +354,7 @@ export const createPaymentIntent = async (req, res) => {
     }
 
     const { name, price, type } = pkg;
-
-    console.log(name, price)
+    console.log('Package Details:', { name, price, type });  // Log package details
 
     // Fetch or create Stripe customer
     let customerId;
@@ -375,20 +374,27 @@ export const createPaymentIntent = async (req, res) => {
       );
     }
 
+    console.log('Customer ID:', customerId);  // Log customer ID
+
     // Create Payment Intent
     const paymentIntent = await stripe.paymentIntents.create({
       amount: price, // Amount in cents
       currency: 'usd',
       customer: customerId,
-      metadata: { packageId, packageName: name, type },
+      metadata: {
+        firebaseUID: uid,
+        packageId,
+        packageName: name,
+        type,
+      },
     });
+
+    console.log('Payment Intent created:', paymentIntent);  // Log payment intent details
 
     // Send the Payment Intent client secret back to the frontend
     res.status(200).json({
       clientSecret: paymentIntent.client_secret,
-      price: price/100
     });
-
   } catch (err) {
     console.error('Stripe Payment Intent creation error:', err);
     res.status(500).json({ error: 'Payment intent creation failed' });
@@ -578,8 +584,6 @@ export const createCheckoutSession = async (req, res) => {
   }
 };
 
-
-
 export const payWithWallet = async (req, res) => {
   const { uid, packageId } = req.body;
   if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });
@@ -649,3 +653,5 @@ export const payWithWallet = async (req, res) => {
     res.status(500).json({ error: 'Internal server error' });
   }
 };
+
+

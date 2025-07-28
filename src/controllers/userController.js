@@ -1248,6 +1248,72 @@ export async function addAchievements(req, res) {
   }
 }
 
+export async function scanQRAndClaimReward(req, res) {
+  const { uid } = req.params;
+  const { unique_id, reward_id } = req.body;
+
+  if (!unique_id || !reward_id) {
+    return res.status(400).json({ error: 'Both unique_id and reward_id are required' });
+  }
+
+  try {
+    const db = admin.firestore();
+    const userRef = db.collection('users').doc(uid);
+    const userDoc = await userRef.get();
+
+    if (!userDoc.exists) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    const userData = userDoc.data();
+    const updates = {};
+    let added = false;
+
+    // Helper to check if a document exists
+    async function checkIfExists(collection, docId) {
+      if (!docId) return false;
+      const docRef = db.collection(collection).doc(docId);
+      const docSnap = await docRef.get();
+      return docSnap.exists;
+    }
+
+    const rewardExists = await checkIfExists('rewards', reward_id);
+    if (!rewardExists) {
+      return res.status(400).json({ error: 'Invalid reward ID' });
+    }
+
+    const claimedQrMilestones = userData.claimedQrMilestones || [];
+    if (claimedQrMilestones.includes(unique_id)) {
+      return res.status(400).json({ error: 'QR code already claimed by the user' });
+    }
+
+    const rewards = userData.rewards || [];
+    if (rewards.includes(reward_id)) {
+      return res.status(400).json({ error: 'Reward already added to the user' });
+    }
+
+    // Allocate tokens and update user
+    await allocateTokensToUser(uid, 'rewards', 'QR reward earned', { rewardId: reward_id });
+
+    updates.claimedQrMilestones = admin.firestore.FieldValue.arrayUnion(unique_id);
+    updates.rewards = admin.firestore.FieldValue.arrayUnion(reward_id);
+    added = true;
+
+    if (!userData.completedMilestones) {
+      updates.completedMilestones = 1;
+    } else {
+      updates.completedMilestones = admin.firestore.FieldValue.increment(1);
+    }
+
+    await userRef.update(updates);
+
+    res.status(200).json({ message: 'QR reward claimed successfully' });
+  } catch (error) {
+    console.error('Error claiming QR reward:', error);
+    res.status(500).json({ error: 'Failed to claim QR reward' });
+  }
+}
+
 // GET USER BADGES AND REWARDS
 export async function getAchievements(req, res) {
   const db = admin.firestore();
@@ -1529,3 +1595,4 @@ export async function sendTestNotificationToAll(req, res) {
     return res.status(500).json({ error: 'Failed to send notifications to all users' });
   }
 }
+

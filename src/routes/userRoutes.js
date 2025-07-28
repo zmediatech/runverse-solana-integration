@@ -19,7 +19,8 @@ import {
   verifyWooToken,
   disableUserProfile,
   sendTestNotification,
-  sendTestNotificationToAll
+  sendTestNotificationToAll,
+  scanQRAndClaimReward
 } from '../controllers/userController.js';
 
 const router = Router();
@@ -35,6 +36,7 @@ router.delete('/delete/:uid', deleteUser);
 router.get('/team/:uid/team', getUserTeam);
 router.post('/logout', logoutUser);
 router.post('/add-achievement/:uid', addAchievements); // New route for adding badge or reward
+router.post('/scan-qr/:uid', scanQRAndClaimReward); // New route for adding badge or reward
 router.get('/get-achievements/:uid', getAchievements); // New route for getting badges and rewards
 router.put('/update/:uid', upload.single('picture'), updateUserById);
 router.get('/generate-login-token/:uid', generateLoginToken); // New route for generating WooCommerce login token
