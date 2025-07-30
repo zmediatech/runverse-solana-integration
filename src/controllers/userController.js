@@ -9,6 +9,7 @@ import { createWallet } from './walletController.js'; // Import createWallet fun
 import { allocateTokensToUser } from '../controllers/blockchainController.js'; // Import allocateTokensToUser function
 import { sendPushNotification, sendPushNotificationToMultipleDevices } from '../utils/sendPushNotification.js'; // Import sendPushNotification function
 import Map from '../models/Map.js';
+import Event from '../models/Event.js';
 import Package from '../models/Package.js';
 import UserHistory from '../models/UserHistory.js';
 import BlockchainSetting from '../models/BlockchainSetting.js';
