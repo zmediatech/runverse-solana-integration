@@ -9,6 +9,18 @@ import { createWallet } from './walletController.js'; // Import createWallet fun
 import { allocateTokensToUser } from '../controllers/blockchainController.js'; // Import allocateTokensToUser function
 import { sendPushNotification, sendPushNotificationToMultipleDevices } from '../utils/sendPushNotification.js'; // Import sendPushNotification function
 import Map from '../models/Map.js';
+import Package from '../models/Package.js';
+import UserHistory from '../models/UserHistory.js';
+import BlockchainSetting from '../models/BlockchainSetting.js';
+import Badge from '../models/Badge.js';
+import Reward from '../models/Reward.js';
+import Spinner from '../models/Spinner.js';
+// import admin from '../config/firebase.js';
+// import { allocateTokensToUser } from './blockchainController.js';
+// import Badge from '../models/Badge.js';
+// import Reward from '../models/Reward.js';
+// import Spinner from '../models/Spinner.js';
+
 
 dotenv.config();
 
@@ -799,25 +811,31 @@ export async function forgotPassword(req, res) {
   const { email } = req.body;
 
   if (!email) {
+    console.log("Email not provided in the request");
     return res.status(400).json({ error: "Email is required" });
   }
 
   try {
     // Check if user with the email exists
+    console.log(`Checking if user with email ${email} exists`);
     await admin.auth().getUserByEmail(email);
+    console.log(`User with email ${email} found`);
   } catch (error) {
     // If user not found, throw error
     if (error.code === 'auth/user-not-found') {
+      console.log(`User with email ${email} does not exist`);
       return res.status(404).json({ error: "User with this email does not exist" });
     }
     // For other errors, throw generic error
-    console.error("Error fetching user by email:", error);
+    console.error(`Error fetching user by email: ${error.message}`);
     return res.status(500).json({ error: "Internal server error" });
   }
 
   try {
     // Generate the password reset link
+    console.log(`Generating password reset link for ${email}`);
     const resetLink = await admin.auth().generatePasswordResetLink(email);
+    console.log(`Password reset link generated: ${resetLink}`);
 
     // Send the link via email
     const mailOptions = {
@@ -860,20 +878,23 @@ export async function forgotPassword(req, res) {
         <hr style="border: none; height: 1px; background-color: #ddd;">
         <p style="font-size: 0.9em; color: #666;">If you have any questions or need assistance, feel free to reply to this email.</p>
       </div>
-
       `,
     };
 
+    console.log(`Sending password reset email to ${email}`);
     await transporter.sendMail(mailOptions);
+    console.log(`Password reset email sent successfully to ${email}`);
 
     return res.status(200).json({
+      status: 'success', 
       message: "Password reset link sent successfully",
     });
   } catch (err) {
-    console.error("Forgot password error:", err);
+    console.error(`Error during password reset process: ${err.message}`);
     return res.status(500).json({ error: err.message });
   }
 }
+
 
 //GET ALL USERS
 export async function getAllUsers(req, res) {
@@ -930,9 +951,136 @@ export async function getAllUsers(req, res) {
 //   }
 // }
 
+// export async function getUserById(req, res) {
+//   const db = admin.firestore();
+//   const { saveHistory } = await import('./historyController.js'); // Dynamically import to avoid circular deps
+
+//   try {
+//     const { uid } = req.params;
+//     const userRef = db.collection('users').doc(uid);
+//     const userDoc = await userRef.get();
+
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+
+//     // Ensure type field exists
+//     // Ensure type field exists and set to 'premium' if eventId exists
+//     if (!userData.type) {
+//       if (userData.eventId) {
+//       userData.type = 'premium';
+//       await userRef.update({ type: 'premium' });
+//       } else {
+//       userData.type = 'free';
+//       await userRef.update({ type: 'free' });
+//       }
+//     }
+
+//     // Premium user event check
+//     if (userData.type === 'premium' && userData.eventId) {
+//       const eventDoc = await db.collection('events').doc(userData.eventId).get();
+//       if (eventDoc.exists) {
+//         const eventData = eventDoc.data();
+//         const now = new Date();
+//         const eventEnd = eventData.endDate ? new Date(eventData.endDate) : null;
+//         if (eventEnd && now > eventEnd) {
+//           // Set user to free
+//           userData.type = 'free';
+//           await userRef.update({ type: 'free' });
+//           // Save user history
+//           await saveHistory(uid);
+//         }
+//       }
+//     }
+
+//     // Fetch package info
+//     if (userData.packageId) {
+//       const packageDoc = await db.collection('packages').doc(userData.packageId).get();
+//       userData.package = packageDoc.exists ? packageDoc.data() : null;
+//     }
+
+//     // Fetch team info
+//     const teamId = userData.teamId || userData["team-id"];
+//     if (teamId) {
+//       const teamDoc = await db.collection('teams').doc(teamId).get();
+//       userData.team = teamDoc.exists ? teamDoc.data() : null;
+//     }
+
+//     // Fetch and aggregate user history stats
+//     const historyRef = db.collection('userHistory').doc(uid).collection('history');
+//     const snapshot = await historyRef.get();
+
+//     const previousStats = {
+//       distance: 0,
+//       duration: 0,
+//       calories: 0,
+//       steps: 0
+//     };
+
+//     snapshot.forEach(doc => {
+//       const stats = doc.data().stats || {};
+//       previousStats.distance += stats.distance || 0;
+//       previousStats.duration += stats.duration || 0;
+//       previousStats.calories += stats.calories || 0;
+//       previousStats.steps += stats.steps || 0;
+//     });
+
+//     // Round distance to 2 decimal places
+//     previousStats.distance = Number(previousStats.distance.toFixed(2));
+
+//     userData.previousStats = previousStats;
+
+//     // Token allocation logic for all thresholds
+//     if (previousStats.distance > 0) {
+//       const configSnap = await db.collection('blockchain_config').doc('token_settings').get();
+//       const config = configSnap.exists ? configSnap.data() : {};
+//       const distanceConfig = config.distanceTokens || {};
+
+//       const sortedThresholds = Object.keys(distanceConfig)
+//         .map(Number)
+//         .sort((a, b) => a - b);
+
+//       const alreadyAllocated = userData.distanceTokensAllocated || {}; // track per threshold
+
+//       for (let i = 0; i < sortedThresholds.length; i++) {
+//         const threshold = sortedThresholds[i];
+//         const tokenInfo = distanceConfig[threshold];
+
+//         if (
+//           previousStats.distance >= threshold &&
+//           tokenInfo?.status === 'active' &&
+//           !alreadyAllocated[threshold]
+//         ) {
+//           // Allocate tokens for this threshold
+//           await allocateTokensToUser(
+//             uid,
+//             'runDistance',
+//             `Reward for crossing ${threshold} km`,
+//             { distance: threshold }
+//           );
+
+//           // Update allocation record
+//           alreadyAllocated[threshold] = true;
+//         }
+//       }
+
+//       // Save updated token allocation record
+//       await userRef.update({ distanceTokensAllocated: alreadyAllocated });
+//       userData.distanceTokensAllocated = alreadyAllocated;
+//     }
+
+//     res.status(200).json(userData);
+//   } catch (error) {
+//     console.error('Error fetching user by ID:', error);
+//     res.status(500).json({ error: 'Failed to fetch user' });
+//   }
+// }
+
 export async function getUserById(req, res) {
   const db = admin.firestore();
-  const { saveHistory } = await import('./historyController.js'); // Dynamically import to avoid circular deps
+  const { saveHistory } = await import('./historyController.js');
 
   try {
     const { uid } = req.params;
@@ -945,51 +1093,46 @@ export async function getUserById(req, res) {
 
     const userData = userDoc.data();
 
-    // Ensure type field exists
-    // Ensure type field exists and set to 'premium' if eventId exists
+    // Set default user type based on event
     if (!userData.type) {
       if (userData.eventId) {
-      userData.type = 'premium';
-      await userRef.update({ type: 'premium' });
+        userData.type = 'premium';
+        await userRef.update({ type: 'premium' });
       } else {
-      userData.type = 'free';
-      await userRef.update({ type: 'free' });
+        userData.type = 'free';
+        await userRef.update({ type: 'free' });
       }
     }
 
-    // Premium user event check
+    // Check if event has expired
     if (userData.type === 'premium' && userData.eventId) {
-      const eventDoc = await db.collection('events').doc(userData.eventId).get();
-      if (eventDoc.exists) {
-        const eventData = eventDoc.data();
+      const eventData = await Event.findOne({ id: userData.eventId });
+      if (eventData) {
         const now = new Date();
-        const eventEnd = eventData.endDate ? new Date(eventData.endDate) : null;
+        const eventEnd = eventData.endDate;
         if (eventEnd && now > eventEnd) {
-          // Set user to free
           userData.type = 'free';
           await userRef.update({ type: 'free' });
-          // Save user history
           await saveHistory(uid);
         }
       }
     }
 
-    // Fetch package info
+    // Fetch package from MongoDB
     if (userData.packageId) {
-      const packageDoc = await db.collection('packages').doc(userData.packageId).get();
-      userData.package = packageDoc.exists ? packageDoc.data() : null;
+      const packageDoc = await Package.findOne({ id: userData.packageId });
+      userData.package = packageDoc || null;
     }
 
-    // Fetch team info
-    const teamId = userData.teamId || userData["team-id"];
+    // Fetch team from Firestore
+    const teamId = userData.teamId || userData['team-id'];
     if (teamId) {
       const teamDoc = await db.collection('teams').doc(teamId).get();
       userData.team = teamDoc.exists ? teamDoc.data() : null;
     }
 
-    // Fetch and aggregate user history stats
-    const historyRef = db.collection('userHistory').doc(uid).collection('history');
-    const snapshot = await historyRef.get();
+    // Aggregate history stats from MongoDB
+    const historyDocs = await UserHistory.find({ uid });
 
     const previousStats = {
       distance: 0,
@@ -998,41 +1141,36 @@ export async function getUserById(req, res) {
       steps: 0
     };
 
-    snapshot.forEach(doc => {
-      const stats = doc.data().stats || {};
+    for (const doc of historyDocs) {
+      const stats = doc.stats || {};
       previousStats.distance += stats.distance || 0;
       previousStats.duration += stats.duration || 0;
       previousStats.calories += stats.calories || 0;
       previousStats.steps += stats.steps || 0;
-    });
+    }
 
-    // Round distance to 2 decimal places
     previousStats.distance = Number(previousStats.distance.toFixed(2));
-
     userData.previousStats = previousStats;
 
-    // Token allocation logic for all thresholds
+    // Token allocation logic
     if (previousStats.distance > 0) {
-      const configSnap = await db.collection('blockchain_config').doc('token_settings').get();
-      const config = configSnap.exists ? configSnap.data() : {};
-      const distanceConfig = config.distanceTokens || {};
+      const config = await BlockchainSetting.findOne();
+      const distanceConfig = config?.distanceTokens || {};
 
-      const sortedThresholds = Object.keys(distanceConfig)
+      const sortedThresholds = [...distanceConfig.keys()]
         .map(Number)
         .sort((a, b) => a - b);
 
-      const alreadyAllocated = userData.distanceTokensAllocated || {}; // track per threshold
+      const alreadyAllocated = userData.distanceTokensAllocated || {};
 
-      for (let i = 0; i < sortedThresholds.length; i++) {
-        const threshold = sortedThresholds[i];
-        const tokenInfo = distanceConfig[threshold];
-
+      for (const threshold of sortedThresholds) {
+        const tokenInfo = distanceConfig.get(threshold.toString());
         if (
           previousStats.distance >= threshold &&
-          tokenInfo?.status === 'active' &&
+          tokenInfo?.tokens &&
+          config.distanceStatus === 'active' &&
           !alreadyAllocated[threshold]
         ) {
-          // Allocate tokens for this threshold
           await allocateTokensToUser(
             uid,
             'runDistance',
@@ -1040,12 +1178,10 @@ export async function getUserById(req, res) {
             { distance: threshold }
           );
 
-          // Update allocation record
           alreadyAllocated[threshold] = true;
         }
       }
 
-      // Save updated token allocation record
       await userRef.update({ distanceTokensAllocated: alreadyAllocated });
       userData.distanceTokensAllocated = alreadyAllocated;
     }
@@ -1161,17 +1297,115 @@ export async function getUserTeam(req, res) {
   }
 }
 
+// export async function addAchievements(req, res) {
+//   const { uid } = req.params;
+//   const { badgeId, rewardId, spinnerId } = req.body;
+
+//   // If all are missing or null/undefined/empty, return error
+//   if (!badgeId && !rewardId && !spinnerId) {
+//     return res.status(400).json({ error: 'At least one of Badge ID, Reward ID, or Spinner ID is required' });
+//   }
+
+//   try {
+//     const db = admin.firestore();  // Firestore instance inside the function
+//     const userRef = db.collection('users').doc(uid);
+//     const userDoc = await userRef.get();
+
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+//     const updates = {};
+
+//     // Helper function to check if a document exists in a collection
+//     async function checkIfExists(collection, docId) {
+//       if (!docId) return false;
+//       const docRef = db.collection(collection).doc(docId);
+//       const docSnapshot = await docRef.get();
+//       return docSnapshot.exists;
+//     }
+
+//     let added = false;
+
+//     // Handle badge
+//     if (badgeId) {
+//       const badgeExists = await checkIfExists('badges', badgeId);
+//       if (!badgeExists) {
+//         return res.status(400).json({ error: 'Invalid badge ID' });
+//       }
+//       const badges = userData.badges || [];
+//       if (badges.includes(badgeId)) {
+//         return res.status(400).json({ error: 'Badge already added to the user' });
+//       }
+//       // Allocate tokens for the badge
+//       await allocateTokensToUser(uid, 'badges', 'Badge earned', { badgeId });  // Allocate tokens for the badge
+//       updates.badges = admin.firestore.FieldValue.arrayUnion(badgeId);
+//       added = true;
+//     }
+
+//     // Handle reward
+//     if (rewardId) {
+//       const rewardExists = await checkIfExists('rewards', rewardId);
+//       if (!rewardExists) {
+//         return res.status(400).json({ error: 'Invalid reward ID' });
+//       }
+//       const rewards = userData.rewards || [];
+//       if (rewards.includes(rewardId)) {
+//         return res.status(400).json({ error: 'Reward already added to the user' });
+//       }
+//       await allocateTokensToUser(uid, 'rewards', 'Reward earned', { rewardId });
+//       updates.rewards = admin.firestore.FieldValue.arrayUnion(rewardId);
+//       added = true;
+//     }
+
+//     // Handle spinner
+//     if (spinnerId) {
+//       const spinnerExists = await checkIfExists('spinners', spinnerId);
+//       if (!spinnerExists) {
+//         return res.status(400).json({ error: 'Invalid spinner ID' });
+//       }
+//       const spinners = userData.spinners || [];
+//       if (spinners.includes(spinnerId)) {
+//         return res.status(400).json({ error: 'Spinner already added to the user' });
+//       }
+//       updates.spinners = admin.firestore.FieldValue.arrayUnion(spinnerId);
+//       added = true;
+//     }
+
+//     if (!added) {
+//       return res.status(400).json({ error: 'No valid badge, reward, or spinner to add' });
+//     }
+
+//     // Initialize completedMilestones to 0 if it doesn't exist
+//     if (!userData.completedMilestones) {
+//       updates.completedMilestones = 1;  // Start with 1 if it's the first milestone
+//     } else {
+//       updates.completedMilestones = admin.firestore.FieldValue.increment(1);
+//     }
+
+//     await userRef.update(updates);
+
+//     res.status(200).json({ message: 'Badge, reward, and/or spinner added successfully' });
+//   } catch (error) {
+//     console.error('Error adding badge, reward, or spinner to user:', error);
+//     res.status(500).json({ error: 'Failed to add badge, reward, or spinner to user' });
+//   }
+// }
+
+
 export async function addAchievements(req, res) {
   const { uid } = req.params;
   const { badgeId, rewardId, spinnerId } = req.body;
 
-  // If all are missing or null/undefined/empty, return error
   if (!badgeId && !rewardId && !spinnerId) {
-    return res.status(400).json({ error: 'At least one of Badge ID, Reward ID, or Spinner ID is required' });
+    return res.status(400).json({
+      error: 'At least one of Badge ID, Reward ID, or Spinner ID is required'
+    });
   }
 
   try {
-    const db = admin.firestore();  // Firestore instance inside the function
+    const db = admin.firestore();
     const userRef = db.collection('users').doc(uid);
     const userDoc = await userRef.get();
 
@@ -1181,20 +1415,11 @@ export async function addAchievements(req, res) {
 
     const userData = userDoc.data();
     const updates = {};
-
-    // Helper function to check if a document exists in a collection
-    async function checkIfExists(collection, docId) {
-      if (!docId) return false;
-      const docRef = db.collection(collection).doc(docId);
-      const docSnapshot = await docRef.get();
-      return docSnapshot.exists;
-    }
-
     let added = false;
 
-    // Handle badge
+    // BADGE: MongoDB check
     if (badgeId) {
-      const badgeExists = await checkIfExists('badges', badgeId);
+      const badgeExists = await Badge.exists({ id: badgeId });
       if (!badgeExists) {
         return res.status(400).json({ error: 'Invalid badge ID' });
       }
@@ -1202,15 +1427,14 @@ export async function addAchievements(req, res) {
       if (badges.includes(badgeId)) {
         return res.status(400).json({ error: 'Badge already added to the user' });
       }
-      // Allocate tokens for the badge
-      await allocateTokensToUser(uid, 'badges', 'Badge earned', { badgeId });  // Allocate tokens for the badge
+      await allocateTokensToUser(uid, 'badges', 'Badge earned', { badgeId });
       updates.badges = admin.firestore.FieldValue.arrayUnion(badgeId);
       added = true;
     }
 
-    // Handle reward
+    // REWARD: MongoDB check
     if (rewardId) {
-      const rewardExists = await checkIfExists('rewards', rewardId);
+      const rewardExists = await Reward.exists({ id: rewardId });
       if (!rewardExists) {
         return res.status(400).json({ error: 'Invalid reward ID' });
       }
@@ -1223,9 +1447,9 @@ export async function addAchievements(req, res) {
       added = true;
     }
 
-    // Handle spinner
+    // SPINNER: MongoDB check
     if (spinnerId) {
-      const spinnerExists = await checkIfExists('spinners', spinnerId);
+      const spinnerExists = await Spinner.exists({ id: spinnerId });
       if (!spinnerExists) {
         return res.status(400).json({ error: 'Invalid spinner ID' });
       }
@@ -1241,21 +1465,94 @@ export async function addAchievements(req, res) {
       return res.status(400).json({ error: 'No valid badge, reward, or spinner to add' });
     }
 
-    // Initialize completedMilestones to 0 if it doesn't exist
+    // Increment milestones
     if (!userData.completedMilestones) {
-      updates.completedMilestones = 1;  // Start with 1 if it's the first milestone
+      updates.completedMilestones = 1;
     } else {
       updates.completedMilestones = admin.firestore.FieldValue.increment(1);
     }
 
     await userRef.update(updates);
 
-    res.status(200).json({ message: 'Badge, reward, and/or spinner added successfully' });
+    res.status(200).json({
+      message: 'Badge, reward, and/or spinner added successfully'
+    });
   } catch (error) {
     console.error('Error adding badge, reward, or spinner to user:', error);
-    res.status(500).json({ error: 'Failed to add badge, reward, or spinner to user' });
+    res.status(500).json({
+      error: 'Failed to add badge, reward, or spinner to user'
+    });
   }
 }
+
+
+// export async function scanQRAndClaimReward(req, res) {
+//   const { uid } = req.params;
+//   const { unique_id, reward_id } = req.body;
+
+//   if (!unique_id || !reward_id) {
+//     return res.status(400).json({ error: 'Both unique_id and reward_id are required' });
+//   }
+
+//   try {
+//     const db = admin.firestore();
+//     const userRef = db.collection('users').doc(uid);
+//     const userDoc = await userRef.get();
+
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+//     const updates = {};
+//     let added = false;
+
+//     // Helper to check if a document exists
+//     async function checkIfExists(collection, docId) {
+//       if (!docId) return false;
+//       const docRef = db.collection(collection).doc(docId);
+//       const docSnap = await docRef.get();
+//       return docSnap.exists;
+//     }
+
+//     const rewardExists = await checkIfExists('rewards', reward_id);
+//     if (!rewardExists) {
+//       return res.status(400).json({ error: 'Invalid reward ID' });
+//     }
+
+//     const claimedQrMilestones = userData.claimedQrMilestones || [];
+//     if (claimedQrMilestones.includes(unique_id)) {
+//       return res.status(400).json({ error: 'QR code already claimed by the user' });
+//     }
+
+//     const rewards = userData.rewards || [];
+//     if (rewards.includes(reward_id)) {
+//       return res.status(400).json({ error: 'Reward already added to the user' });
+//     }
+
+//     // Allocate tokens and update user
+//     await allocateTokensToUser(uid, 'rewards', 'QR reward earned', { rewardId: reward_id });
+
+//     updates.claimedQrMilestones = admin.firestore.FieldValue.arrayUnion(unique_id);
+//     updates.rewards = admin.firestore.FieldValue.arrayUnion(reward_id);
+//     added = true;
+
+//     if (!userData.completedMilestones) {
+//       updates.completedMilestones = 1;
+//     } else {
+//       updates.completedMilestones = admin.firestore.FieldValue.increment(1);
+//     }
+
+//     await userRef.update(updates);
+
+//     res.status(200).json({ message: 'QR reward claimed successfully' });
+//   } catch (error) {
+//     console.error('Error claiming QR reward:', error);
+//     res.status(500).json({ error: 'Failed to claim QR reward' });
+//   }
+// }
+
+// GET USER BADGES AND REWARDS
 
 export async function scanQRAndClaimReward(req, res) {
   const { uid } = req.params;
@@ -1278,15 +1575,8 @@ export async function scanQRAndClaimReward(req, res) {
     const updates = {};
     let added = false;
 
-    // Helper to check if a document exists
-    async function checkIfExists(collection, docId) {
-      if (!docId) return false;
-      const docRef = db.collection(collection).doc(docId);
-      const docSnap = await docRef.get();
-      return docSnap.exists;
-    }
-
-    const rewardExists = await checkIfExists('rewards', reward_id);
+    // Check reward exists in MongoDB
+    const rewardExists = await Reward.exists({ id: reward_id });
     if (!rewardExists) {
       return res.status(400).json({ error: 'Invalid reward ID' });
     }
@@ -1301,18 +1591,16 @@ export async function scanQRAndClaimReward(req, res) {
       return res.status(400).json({ error: 'Reward already added to the user' });
     }
 
-    // Allocate tokens and update user
+    // Allocate tokens and prepare Firestore updates
     await allocateTokensToUser(uid, 'rewards', 'QR reward earned', { rewardId: reward_id });
 
     updates.claimedQrMilestones = admin.firestore.FieldValue.arrayUnion(unique_id);
     updates.rewards = admin.firestore.FieldValue.arrayUnion(reward_id);
     added = true;
 
-    if (!userData.completedMilestones) {
-      updates.completedMilestones = 1;
-    } else {
-      updates.completedMilestones = admin.firestore.FieldValue.increment(1);
-    }
+    updates.completedMilestones = userData.completedMilestones
+      ? admin.firestore.FieldValue.increment(1)
+      : 1;
 
     await userRef.update(updates);
 
@@ -1323,7 +1611,66 @@ export async function scanQRAndClaimReward(req, res) {
   }
 }
 
-// GET USER BADGES AND REWARDS
+// export async function getAchievements(req, res) {
+//   const db = admin.firestore();
+//   const { uid } = req.params;
+
+//   try {
+//     // Fetch user data from Firestore
+//     const userDoc = await db.collection('users').doc(uid).get();
+
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+
+//     // Fetch badges information
+//     const badges = [];
+//     if (userData.badges && userData.badges.length > 0) {
+//       for (let badgeId of userData.badges) {
+//         const badgeDoc = await db.collection('badges').doc(badgeId).get();
+//         if (badgeDoc.exists) {
+//           badges.push({ id: badgeDoc.id, ...badgeDoc.data() }); // Add id here
+//         }
+//       }
+//     }
+
+//     // Fetch rewards information
+//     const rewards = [];
+//     if (userData.rewards && userData.rewards.length > 0) {
+//       for (let rewardId of userData.rewards) {
+//         const rewardDoc = await db.collection('rewards').doc(rewardId).get();
+//         if (rewardDoc.exists) {
+//           rewards.push({ id: rewardDoc.id, ...rewardDoc.data() }); // Add id here
+//         }
+//       }
+//     }
+
+//     // Fetch spinners information
+//     const spinners = [];
+//     if (userData.spinners && userData.spinners.length > 0) {
+//       for (let spinnerId of userData.spinners) {
+//         const spinnerDoc = await db.collection('spinners').doc(spinnerId).get();
+//         if (spinnerDoc.exists) {
+//           spinners.push({ id: spinnerDoc.id, ...spinnerDoc.data() }); // Add id here
+//         }
+//       }
+//     }
+
+//     return res.status(200).json({
+//       badges,
+//       rewards,
+//       spinners,
+//     });
+//   } catch (error) {
+//     console.error('Error fetching user badges, rewards, and spinners:', error);
+//     return res.status(500).json({ error: 'Failed to fetch user badges, rewards, and spinners' });
+//   }
+// }
+
+// DISABLE (SOFT DELETE) USER PROFILE
+
 export async function getAchievements(req, res) {
   const db = admin.firestore();
   const { uid } = req.params;
@@ -1331,58 +1678,47 @@ export async function getAchievements(req, res) {
   try {
     // Fetch user data from Firestore
     const userDoc = await db.collection('users').doc(uid).get();
-
     if (!userDoc.exists) {
       return res.status(404).json({ error: 'User not found' });
     }
 
     const userData = userDoc.data();
 
-    // Fetch badges information
+    // Fetch badges from MongoDB
     const badges = [];
-    if (userData.badges && userData.badges.length > 0) {
-      for (let badgeId of userData.badges) {
-        const badgeDoc = await db.collection('badges').doc(badgeId).get();
-        if (badgeDoc.exists) {
-          badges.push({ id: badgeDoc.id, ...badgeDoc.data() }); // Add id here
-        }
+    if (Array.isArray(userData.badges) && userData.badges.length > 0) {
+      const badgeDocs = await Badge.find({ id: { $in: userData.badges } });
+      for (const doc of badgeDocs) {
+        badges.push({ id: doc.id, ...doc.toObject() });
       }
     }
 
-    // Fetch rewards information
+    // Fetch rewards from MongoDB
     const rewards = [];
-    if (userData.rewards && userData.rewards.length > 0) {
-      for (let rewardId of userData.rewards) {
-        const rewardDoc = await db.collection('rewards').doc(rewardId).get();
-        if (rewardDoc.exists) {
-          rewards.push({ id: rewardDoc.id, ...rewardDoc.data() }); // Add id here
-        }
+    if (Array.isArray(userData.rewards) && userData.rewards.length > 0) {
+      const rewardDocs = await Reward.find({ id: { $in: userData.rewards } });
+      for (const doc of rewardDocs) {
+        rewards.push({ id: doc.id, ...doc.toObject() });
       }
     }
 
-    // Fetch spinners information
+    // Fetch spinners from MongoDB
     const spinners = [];
-    if (userData.spinners && userData.spinners.length > 0) {
-      for (let spinnerId of userData.spinners) {
-        const spinnerDoc = await db.collection('spinners').doc(spinnerId).get();
-        if (spinnerDoc.exists) {
-          spinners.push({ id: spinnerDoc.id, ...spinnerDoc.data() }); // Add id here
-        }
+    if (Array.isArray(userData.spinners) && userData.spinners.length > 0) {
+      const spinnerDocs = await Spinner.find({ id: { $in: userData.spinners } });
+      for (const doc of spinnerDocs) {
+        spinners.push({ id: doc.id, ...doc.toObject() });
       }
     }
 
-    return res.status(200).json({
-      badges,
-      rewards,
-      spinners,
-    });
+    return res.status(200).json({ badges, rewards, spinners });
   } catch (error) {
-    console.error('Error fetching user badges, rewards, and spinners:', error);
-    return res.status(500).json({ error: 'Failed to fetch user badges, rewards, and spinners' });
+    console.error('Error fetching user achievements:', error);
+    return res.status(500).json({ error: 'Failed to fetch user achievements' });
   }
 }
 
-// DISABLE (SOFT DELETE) USER PROFILE
+
 export async function disableUserProfile(req, res) {
   const db = admin.firestore();
   try {
