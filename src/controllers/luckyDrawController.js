@@ -950,29 +950,25 @@ export const buyEntry = async (req, res) => {
       }
 
       // Create Ephemeral Key for Stripe
-      const ephemeralKey = await stripe.ephemeralKeys.create(
-        { customer: customerId },
-        { apiVersion: '2024-04-10' }
-      );
+      // const ephemeralKey = await stripe.ephemeralKeys.create(
+      //   { customer: customerId },
+      //   { apiVersion: '2024-04-10' }
+      // );
 
-      // Create PaymentIntent for Stripe using entryPriceCurrency
       const paymentIntent = await stripe.paymentIntents.create({
         amount: parsedEntryPriceCurrency * parsedEntryCount,
         currency: 'usd',
         customer: customerId,
         metadata: {
-          firebaseUID: userId,
+          firebaseUID: uid,
           eventId,
           entryCount: parsedEntryCount,
         },
       });
 
       // Return the PaymentIntent and EphemeralKey to the frontend
-      return res.status(200).json({
-        paymentIntent: paymentIntent.client_secret,
-        ephemeralKey: ephemeralKey.secret,
-        customer: customerId,
-        paymentIntentId: paymentIntent.id,
+      res.status(200).json({
+        clientSecret: paymentIntent.client_secret,
       });
     }
 
