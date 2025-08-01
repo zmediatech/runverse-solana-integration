@@ -2,6 +2,7 @@
 import mongoose from 'mongoose';
 
 const adSchema = new mongoose.Schema({
+  id: { type: String }, 
   adType: { type: String, required: true },
   format: { type: String, enum: ['custom', 'image'], required: true },
   heading: String,
