@@ -1117,33 +1117,82 @@ export const addReward = async (req, res) => {
 };
 
 // Edit an existing reward in the lucky draw
+// export const editReward = async (req, res) => {
+//   try {
+//     const { eventId, rewardId } = req.params;
+//     const { title, position } = req.body;
+//     let picture;
+//     // Upload picture if file present
+//     if (req.file) {
+//       const imageUrl = await uploadToWordPress(req.file);
+//       picture = imageUrl;
+//       console.log('Reward image uploaded successfully:', imageUrl);
+//     }
+//     // Fetch the lucky draw document for the given eventId
+//     const luckyDraw = await LuckyDraw.findOne({ eventId });
+//     if (!luckyDraw) {
+//       return res.status(404).json({ message: 'Lucky draw not found for this event.' });
+//     }
+//     // Find the reward by array index (rewardId is the index)
+//     const rewardIndex = parseInt(rewardId, 10);
+//     if (isNaN(rewardIndex) || rewardIndex < 0 || rewardIndex >= luckyDraw.rewards.length) {
+//       return res.status(404).json({ message: 'Reward not found.' });
+//     }
+//     // Update the reward details
+//     luckyDraw.rewards[rewardIndex] = {
+//       ...luckyDraw.rewards[rewardIndex],
+//       title: title || luckyDraw.rewards[rewardIndex].title,
+//       picture: picture || luckyDraw.rewards[rewardIndex].picture,
+//       position: position || luckyDraw.rewards[rewardIndex].position,
+//     };
+//     await luckyDraw.save();
+//     res.status(200).json({
+//       message: 'Reward updated successfully',
+//       updatedReward: luckyDraw.rewards[rewardIndex],
+//     });
+//   } catch (error) {
+//     console.error('Failed to edit reward:', error);
+//     res.status(500).json({ message: 'Failed to edit reward' });
+//   }
+// };
+
 export const editReward = async (req, res) => {
   try {
     const { eventId, rewardId } = req.params;
     const { title, position } = req.body;
     let picture;
-
+    
     // Upload picture if file present
     if (req.file) {
       const imageUrl = await uploadToWordPress(req.file);
       picture = imageUrl;
       console.log('Reward image uploaded successfully:', imageUrl);
     }
-
+    
     // Fetch the lucky draw document for the given eventId
     const luckyDraw = await LuckyDraw.findOne({ eventId });
-
     if (!luckyDraw) {
       return res.status(404).json({ message: 'Lucky draw not found for this event.' });
     }
-
-    // Find the reward by array index (rewardId is the index)
-    const rewardIndex = parseInt(rewardId, 10);
-
-    if (isNaN(rewardIndex) || rewardIndex < 0 || rewardIndex >= luckyDraw.rewards.length) {
+    
+    let rewardIndex = -1;
+    
+    // First, try to find reward by id
+    rewardIndex = luckyDraw.rewards.findIndex(reward => reward.id === rewardId);
+    
+    // If not found by id, try to use rewardId as array index (fallback)
+    if (rewardIndex === -1) {
+      const parsedIndex = parseInt(rewardId, 10);
+      if (!isNaN(parsedIndex) && parsedIndex >= 0 && parsedIndex < luckyDraw.rewards.length) {
+        rewardIndex = parsedIndex;
+      }
+    }
+    
+    // If still not found, return error
+    if (rewardIndex === -1) {
       return res.status(404).json({ message: 'Reward not found.' });
     }
-
+    
     // Update the reward details
     luckyDraw.rewards[rewardIndex] = {
       ...luckyDraw.rewards[rewardIndex],
@@ -1151,9 +1200,9 @@ export const editReward = async (req, res) => {
       picture: picture || luckyDraw.rewards[rewardIndex].picture,
       position: position || luckyDraw.rewards[rewardIndex].position,
     };
-
+    
     await luckyDraw.save();
-
+    
     res.status(200).json({
       message: 'Reward updated successfully',
       updatedReward: luckyDraw.rewards[rewardIndex],
@@ -1165,6 +1214,31 @@ export const editReward = async (req, res) => {
 };
 
 // Delete a reward from the lucky draw
+// export const deleteReward = async (req, res) => {
+//   try {
+//     const { eventId, rewardId } = req.params;
+
+//     const luckyDraw = await LuckyDraw.findOne({ eventId });
+
+//     if (!luckyDraw) {
+//       return res.status(404).json({ message: 'Lucky draw not found for this event.' });
+//     }
+
+//     // Remove the reward by index (rewardId is the index)
+//     const index = parseInt(rewardId, 10);
+//     if (isNaN(index) || index < 0 || index >= luckyDraw.rewards.length) {
+//       return res.status(404).json({ message: 'Reward not found.' });
+//     }
+
+//     luckyDraw.rewards.splice(index, 1);
+//     await luckyDraw.save();
+
+//     res.status(200).json({ message: 'Reward deleted successfully' });
+//   } catch (error) {
+//     console.error('Failed to delete reward:', error);
+//     res.status(500).json({ message: 'Failed to delete reward' });
+//   }
+// };
 export const deleteReward = async (req, res) => {
   try {
     const { eventId, rewardId } = req.params;
@@ -1175,13 +1249,26 @@ export const deleteReward = async (req, res) => {
       return res.status(404).json({ message: 'Lucky draw not found for this event.' });
     }
 
-    // Remove the reward by index (rewardId is the index)
-    const index = parseInt(rewardId, 10);
-    if (isNaN(index) || index < 0 || index >= luckyDraw.rewards.length) {
+    let rewardIndex = -1;
+    
+    // First, try to find reward by id
+    rewardIndex = luckyDraw.rewards.findIndex(reward => reward.id === rewardId);
+    
+    // If not found by id, try to use rewardId as array index (fallback)
+    if (rewardIndex === -1) {
+      const parsedIndex = parseInt(rewardId, 10);
+      if (!isNaN(parsedIndex) && parsedIndex >= 0 && parsedIndex < luckyDraw.rewards.length) {
+        rewardIndex = parsedIndex;
+      }
+    }
+    
+    // If still not found, return error
+    if (rewardIndex === -1) {
       return res.status(404).json({ message: 'Reward not found.' });
     }
 
-    luckyDraw.rewards.splice(index, 1);
+    // Remove the reward by index
+    luckyDraw.rewards.splice(rewardIndex, 1);
     await luckyDraw.save();
 
     res.status(200).json({ message: 'Reward deleted successfully' });
