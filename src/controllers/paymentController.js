@@ -584,30 +584,144 @@ export const createCheckoutSession = async (req, res) => {
   }
 };
 
+// export const payWithWallet = async (req, res) => {
+//   const { uid, packageId } = req.body;
+//   if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });
+
+//   try {
+//     const [wallet, pkg, achievement] = await Promise.all([
+//       Wallet.findOne({ uid }),
+//       Package.findById(packageId),
+//       Achievement.findOne({ pkg_id: packageId })
+//     ]);
+
+//     if (!wallet) return res.status(404).json({ error: 'Wallet not found' });
+//     if (!pkg || pkg.status !== 'active') return res.status(400).json({ error: 'Invalid or inactive package' });
+
+//     try {
+//       const eventId = pkg.eventId;
+//       joinLuckyDraw(eventId, uid);
+//     }catch(error){
+//       console.log("Lucky draw cannot be joined!!")
+//     }
+
+//     if (wallet.balance < pkg.price) {
+//       return res.status(400).json({ error: 'Insufficient wallet balance' });
+//     }
+
+//     const totalMilestones = achievement?.milestone_count || 0;
+//     const createdAt = new Date();
+
+//     const newTransaction = {
+//       type: 'debit',
+//       amount: pkg.price,
+//       description: `Package purchase: ${pkg.name}`,
+//       timestamp: createdAt
+//     };
+
+//     wallet.balance -= pkg.price;
+//     wallet.transactions.push(newTransaction);
+//     wallet.updatedAt = new Date();
+//     await wallet.save();
+
+//     await admin.firestore().collection('users').doc(uid).set(
+//       {
+//         packageId,
+//         status: 'active',
+//         paid: true,
+//         type: 'premium',
+//         goal: Number(pkg.distance),
+//         totalMilestones,
+//         completedMilestones: 0,
+//         payment_data: {
+//           method: 'wallet',
+//           amount_total: pkg.price,
+//           currency: 'MVT',
+//           payment_status: 'succeeded',
+//           paid_at: admin.firestore.FieldValue.serverTimestamp(),
+//         },
+//       },
+//       { merge: true }
+//     );
+
+//     try {
+//       const result = await allocateTokensToUser(uid, 'packages', 'Package reward', { pkgId: packageId });
+//       console.log(result?.message || 'Token allocation successful');
+//     } catch (err) {
+//       console.error('Token allocation failed:', err.message || err);
+//     }
+
+//     res.status(200).json({ message: 'Wallet payment successful and user updated' });
+//   } catch (err) {
+//     console.error('Wallet payment error:', err);
+//     res.status(500).json({ error: 'Internal server error' });
+//   }
+// };
+
 export const payWithWallet = async (req, res) => {
   const { uid, packageId } = req.body;
-  if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });
+  
+  // Input validation
+  if (!uid || !packageId) {
+    return res.status(400).json({ 
+      success: false, 
+      error: 'UID and packageId are required' 
+    });
+  }
 
   try {
+    // Fetch required data
     const [wallet, pkg, achievement] = await Promise.all([
       Wallet.findOne({ uid }),
       Package.findById(packageId),
       Achievement.findOne({ pkg_id: packageId })
     ]);
 
-    if (!wallet) return res.status(404).json({ error: 'Wallet not found' });
-    if (!pkg || pkg.status !== 'active') return res.status(400).json({ error: 'Invalid or inactive package' });
+    // Validation checks
+    if (!wallet) {
+      return res.status(404).json({ 
+        success: false, 
+        error: 'Wallet not found' 
+      });
+    }
 
-    const eventId = pkg.eventId;
-    joinLuckyDraw(eventId, uid);
+    if (!pkg || pkg.status !== 'active') {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Invalid or inactive package' 
+      });
+    }
+
+    if (pkg.price <= 0) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Invalid package price' 
+      });
+    }
 
     if (wallet.balance < pkg.price) {
-      return res.status(400).json({ error: 'Insufficient wallet balance' });
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Insufficient wallet balance',
+        currentBalance: wallet.balance,
+        requiredAmount: pkg.price
+      });
+    }
+
+    // Try to join lucky draw (non-blocking)
+    try {
+      if (pkg.eventId) {
+        await joinLuckyDraw(pkg.eventId, uid);
+      }
+    } catch (error) {
+      console.log("Lucky draw cannot be joined:", error.message);
+      // Continue with payment even if lucky draw fails
     }
 
     const totalMilestones = achievement?.milestone_count || 0;
     const createdAt = new Date();
 
+    // Create transaction record
     const newTransaction = {
       type: 'debit',
       amount: pkg.price,
@@ -615,43 +729,63 @@ export const payWithWallet = async (req, res) => {
       timestamp: createdAt
     };
 
+    // Update wallet
     wallet.balance -= pkg.price;
     wallet.transactions.push(newTransaction);
     wallet.updatedAt = new Date();
+
+    // Save wallet changes
     await wallet.save();
 
-    await admin.firestore().collection('users').doc(uid).set(
-      {
-        packageId,
-        status: 'active',
-        paid: true,
-        type: 'premium',
-        goal: Number(pkg.distance),
-        totalMilestones,
-        completedMilestones: 0,
-        payment_data: {
-          method: 'wallet',
-          amount_total: pkg.price,
-          currency: 'MVT',
-          payment_status: 'succeeded',
-          paid_at: admin.firestore.FieldValue.serverTimestamp(),
-        },
+    // Update user in Firestore
+    const userUpdateData = {
+      packageId,
+      status: 'active',
+      paid: true,
+      type: 'premium',
+      goal: Number(pkg.distance),
+      totalMilestones,
+      completedMilestones: 0,
+      payment_data: {
+        method: 'wallet',
+        amount_total: pkg.price,
+        currency: 'MVT',
+        payment_status: 'succeeded',
+        paid_at: admin.firestore.FieldValue.serverTimestamp(),
       },
-      { merge: true }
-    );
+    };
 
+    await admin.firestore()
+      .collection('users')
+      .doc(uid)
+      .set(userUpdateData, { merge: true });
+
+    // Allocate tokens (non-blocking)
     try {
       const result = await allocateTokensToUser(uid, 'packages', 'Package reward', { pkgId: packageId });
-      console.log(result?.message || 'Token allocation successful');
+      console.log('Token allocation:', result?.message || 'successful');
     } catch (err) {
       console.error('Token allocation failed:', err.message || err);
+      // Don't fail the payment if token allocation fails
     }
 
-    res.status(200).json({ message: 'Wallet payment successful and user updated' });
+    // Success response
+    res.status(200).json({ 
+      success: true,
+      message: 'Wallet payment successful and user updated',
+      data: {
+        transactionId: newTransaction.timestamp,
+        remainingBalance: wallet.balance,
+        packageName: pkg.name
+      }
+    });
+
   } catch (err) {
     console.error('Wallet payment error:', err);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ 
+      success: false, 
+      error: 'Internal server error',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
   }
 };
-
-
