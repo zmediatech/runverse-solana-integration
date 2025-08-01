@@ -692,19 +692,19 @@ export const payWithWallet = async (req, res) => {
       });
     }
 
-    if (pkg.price <= 0) {
+    if (pkg.mvtPrice <= 0) {
       return res.status(400).json({ 
         success: false, 
         error: 'Invalid package price' 
       });
     }
 
-    if (wallet.balance < pkg.price) {
+    if (wallet.balance < pkg.mvtPrice) {
       return res.status(400).json({ 
         success: false, 
         error: 'Insufficient wallet balance',
         currentBalance: wallet.balance,
-        requiredAmount: pkg.price
+        requiredAmount: pkg.mvtPrice
       });
     }
 
@@ -724,13 +724,13 @@ export const payWithWallet = async (req, res) => {
     // Create transaction record
     const newTransaction = {
       type: 'debit',
-      amount: pkg.price,
+      amount: pkg.mvtPrice,
       description: `Package purchase: ${pkg.name}`,
       timestamp: createdAt
     };
 
     // Update wallet
-    wallet.balance -= pkg.price;
+    wallet.balance -= pkg.mvtPrice;
     wallet.transactions.push(newTransaction);
     wallet.updatedAt = new Date();
 
@@ -748,7 +748,7 @@ export const payWithWallet = async (req, res) => {
       completedMilestones: 0,
       payment_data: {
         method: 'wallet',
-        amount_total: pkg.price,
+        amount_total: pkg.mvtPrice,
         currency: 'MVT',
         payment_status: 'succeeded',
         paid_at: admin.firestore.FieldValue.serverTimestamp(),
