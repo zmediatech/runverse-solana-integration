@@ -19,7 +19,7 @@ rewardSchema.pre('save', function(next) {
 // Lucky draw schema
 const luckyDrawSchema = new mongoose.Schema({
   id: { type: String },  // Add custom 'id' field for lucky draw
-  eventId: { type: mongoose.Schema.Types.ObjectId, ref: 'Event', required: true },
+  eventId: { type: String, required: true },
   drawDate: { type: Date, required: true },
   maxEntries: { type: Number, required: true },
   maxTotalEntries: { type: Number, required: true },

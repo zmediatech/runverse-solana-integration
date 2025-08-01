@@ -806,7 +806,7 @@ export const createLuckyDraw = async (req, res) => {
     }
 
     // Verify event exists
-    const event = await Event.findById(eventId);
+    const event = await Event.findOne({ _id: eventId });
     if (!event) {
       return res.status(404).json({ message: 'Event not found.' });
     }
@@ -960,7 +960,7 @@ export const buyEntry = async (req, res) => {
         currency: 'usd',
         customer: customerId,
         metadata: {
-          firebaseUID: uid,
+          firebaseUID: userId,
           eventId,
           entryCount: parsedEntryCount,
         },
@@ -1196,7 +1196,7 @@ export const getLuckyDraw = async (req, res) => {
   try {
     const { eventId } = req.params;
 
-    const luckyDraw = await LuckyDraw.findOne({ eventId }).populate('eventId');
+    const luckyDraw = await LuckyDraw.findOne({ eventId });
 
     if (!luckyDraw) {
       return res.status(404).json({ message: 'Lucky draw not found for this event.' });
@@ -1242,7 +1242,7 @@ export const getLuckyDraw = async (req, res) => {
 // Get all lucky draws
 export const getAllLuckyDraws = async (req, res) => {
   try {
-    const luckyDraws = await LuckyDraw.find().populate('eventId');
+    const luckyDraws = await LuckyDraw.find();
     res.status(200).json(luckyDraws);
   } catch (error) {
     console.error('Failed to get all lucky draws:', error);
@@ -1253,7 +1253,7 @@ export const getAllLuckyDraws = async (req, res) => {
 // Get all lucky draws (history)
 export const getLuckyDrawHistory = async (req, res) => {
   try {
-    const history = await LuckyDrawHistory.find().populate('eventId');
+    const history = await LuckyDrawHistory.find();
     res.status(200).json(history);
   } catch (error) {
     console.error('Failed to get lucky draw history:', error);
@@ -1295,18 +1295,20 @@ export const getUserLuckyDraws = async (req, res) => {
       query.eventId = eventId;
     }
 
-    const allLuckyDraws = await LuckyDraw.find(query).populate('eventId');
+    const allLuckyDraws = await LuckyDraw.find(query);
 
     // Prepare the response array
     const response = [];
 
     for (const luckyDraw of allLuckyDraws) {
-      const { eventId: eventDoc, participants, drawDate, maxEntries, entryPriceCurrency, entryPriceTokens } = luckyDraw;
+      const { eventId, participants, drawDate, maxEntries, entryPriceCurrency, entryPriceTokens } = luckyDraw;
 
       // Calculate user current entries for the lucky draw
       const userCurrentEntries = participants ? participants.filter(uid => uid === userId).length : 0;
 
-      const eventName = eventDoc ? eventDoc.name : 'Unknown Event';
+      // Fetch the event details
+      const event = await Event.findOne({ _id: eventId });
+      const eventName = event ? event.name : 'Unknown Event';
 
       // Add the relevant details to the response
       response.push({
@@ -1314,7 +1316,7 @@ export const getUserLuckyDraws = async (req, res) => {
         userCurrentEntries,
         maxEntries,
         eventName,
-        eventId: eventDoc ? eventDoc._id : eventId,
+        eventId,
         entryPriceCurrency,
         entryPriceTokens,
         luckyDrawId: luckyDraw._id,
@@ -1335,7 +1337,7 @@ export const getUserLuckyDraws = async (req, res) => {
 export const getUserLuckyDrawHistory = async (req, res) => {
   try {
     const { userId } = req.params;
-    const history = await LuckyDrawHistory.find().populate('eventId');
+    const history = await LuckyDrawHistory.find();
 
     if (!history || history.length === 0) {
       return res.status(404).json({ message: 'No lucky draw history found' });
@@ -1344,9 +1346,11 @@ export const getUserLuckyDrawHistory = async (req, res) => {
     const userHistory = [];
 
     for (const draw of history) {
-      const { eventId: eventDoc, winners, participants, drawDate } = draw;
+      const { eventId, winners, participants, drawDate } = draw;
 
-      const eventName = eventDoc ? eventDoc.name : 'Unknown Event';
+      // Fetch event details
+      const event = await Event.findOne({ _id: eventId });
+      const eventName = event ? event.name : 'Unknown Event';
 
       // Check if user won and their position
       const userWinner = winners.find(winner => winner.userId === userId);
@@ -1357,7 +1361,7 @@ export const getUserLuckyDrawHistory = async (req, res) => {
       // If user is a participant and did not win, add them to history
       if (!userWinner && participants.some(p => p.userId === userId)) {
         userHistory.push({
-          eventId: eventDoc ? eventDoc._id : null,
+          eventId,
           eventName,
           status: 'lose',
           reward: null,
@@ -1366,7 +1370,7 @@ export const getUserLuckyDrawHistory = async (req, res) => {
         });
       } else if (userWinner) {
         userHistory.push({
-          eventId: eventDoc ? eventDoc._id : null,
+          eventId,
           eventName,
           status: userStatus,
           reward: userReward,
