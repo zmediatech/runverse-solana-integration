@@ -274,7 +274,9 @@ export const saveHistory = async (uid) => {
     'teamId',
     'completedMilestones',
     'totalMilestones',
-    'currentCompletedQrMilestones'
+    'currentCompletedQrMilestones',
+    'claimedQrMilestones'
+
   ];
 
   const resetFields = {
