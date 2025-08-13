@@ -15,13 +15,13 @@ import UserHistory from '../models/UserHistory.js';
 import BlockchainSetting from '../models/BlockchainSetting.js';
 import Badge from '../models/Badge.js';
 import Reward from '../models/Reward.js';
+import Achievement from '../models/Achievement.js';
 import Spinner from '../models/Spinner.js';
 // import admin from '../config/firebase.js';
 // import { allocateTokensToUser } from './blockchainController.js';
 // import Badge from '../models/Badge.js';
 // import Reward from '../models/Reward.js';
 // import Spinner from '../models/Spinner.js';
-
 
 dotenv.config();
 
@@ -896,7 +896,6 @@ export async function forgotPassword(req, res) {
   }
 }
 
-
 //GET ALL USERS
 export async function getAllUsers(req, res) {
   const db = admin.firestore(); // Moved inside the function
@@ -1394,7 +1393,6 @@ export async function getUserTeam(req, res) {
 //   }
 // }
 
-
 export async function addAchievements(req, res) {
   const { uid } = req.params;
   const { badgeId, rewardId, spinnerId } = req.body;
@@ -1486,7 +1484,6 @@ export async function addAchievements(req, res) {
   }
 }
 
-
 // export async function scanQRAndClaimReward(req, res) {
 //   const { uid } = req.params;
 //   const { unique_id, reward_id } = req.body;
@@ -1555,6 +1552,63 @@ export async function addAchievements(req, res) {
 
 // GET USER BADGES AND REWARDS
 
+// export async function scanQRAndClaimReward(req, res) {
+//   const { uid } = req.params;
+//   const { unique_id, reward_id } = req.body;
+
+//   if (!unique_id || !reward_id) {
+//     return res.status(400).json({ error: 'Both unique_id and reward_id are required' });
+//   }
+
+//   try {
+//     const db = admin.firestore();
+//     const userRef = db.collection('users').doc(uid);
+//     const userDoc = await userRef.get();
+
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+//     const updates = {};
+//     let added = false;
+
+//     // Check reward exists in MongoDB
+//     const rewardExists = await Reward.exists({ id: reward_id });
+//     if (!rewardExists) {
+//       return res.status(400).json({ error: 'Invalid reward ID' });
+//     }
+
+//     const claimedQrMilestones = userData.claimedQrMilestones || [];
+//     if (claimedQrMilestones.includes(unique_id)) {
+//       return res.status(400).json({ error: 'QR code already claimed by the user' });
+//     }
+
+//     const rewards = userData.rewards || [];
+//     if (rewards.includes(reward_id)) {
+//       return res.status(400).json({ error: 'Reward already added to the user' });
+//     }
+
+//     // Allocate tokens and prepare Firestore updates
+//     await allocateTokensToUser(uid, 'rewards', 'QR reward earned', { rewardId: reward_id });
+
+//     updates.claimedQrMilestones = admin.firestore.FieldValue.arrayUnion(unique_id);
+//     updates.rewards = admin.firestore.FieldValue.arrayUnion(reward_id);
+//     added = true;
+
+//     updates.completedMilestones = userData.completedMilestones
+//       ? admin.firestore.FieldValue.increment(1)
+//       : 1;
+
+//     await userRef.update(updates);
+
+//     res.status(200).json({ message: 'QR reward claimed successfully' });
+//   } catch (error) {
+//     console.error('Error claiming QR reward:', error);
+//     res.status(500).json({ error: 'Failed to claim QR reward' });
+//   }
+// }
+
 export async function scanQRAndClaimReward(req, res) {
   const { uid } = req.params;
   const { unique_id, reward_id } = req.body;
@@ -1563,52 +1617,111 @@ export async function scanQRAndClaimReward(req, res) {
     return res.status(400).json({ error: 'Both unique_id and reward_id are required' });
   }
 
+  // unique_id format: "<achievementId>_qr_<something...>"
+  const achievementId = String(unique_id).split('_')[0];
+  if (!achievementId) {
+    return res.status(400).json({ error: 'Invalid unique_id format' });
+  }
+
   try {
     const db = admin.firestore();
     const userRef = db.collection('users').doc(uid);
-    const userDoc = await userRef.get();
 
+    // 1) Load user (Firestore) → need pkg_id
+    const userDoc = await userRef.get();
     if (!userDoc.exists) {
       return res.status(404).json({ error: 'User not found' });
     }
+    const userData = userDoc.data() || {};
+    const userPkgId = userData.pkg_id || userData.pkgId || userData.packageId; // try common keys
+    if (!userPkgId) {
+      return res.status(400).json({ error: 'User package id (pkg_id) is missing' });
+    }
 
-    const userData = userDoc.data();
-    const updates = {};
-    let added = false;
-
-    // Check reward exists in MongoDB
+    // 2) Validate reward exists (Mongo)
     const rewardExists = await Reward.exists({ id: reward_id });
     if (!rewardExists) {
       return res.status(400).json({ error: 'Invalid reward ID' });
     }
 
-    const claimedQrMilestones = userData.claimedQrMilestones || [];
-    if (claimedQrMilestones.includes(unique_id)) {
-      return res.status(400).json({ error: 'QR code already claimed by the user' });
+    // 3) Validate achievement and package match (Mongo)
+    //    Adjust field names if your Achievement schema differs
+    const achievement = await Achievement.findById(achievementId).select('pkg_id');
+    if (!achievement) {
+      return res.status(400).json({ error: 'Invalid achievement ID extracted from unique_id' });
+    }
+    const achievementPkgId = achievement.pkg_id
+
+    if (!achievementPkgId) {
+      return res.status(400).json({ error: 'Achievement is missing pkg_id' });
     }
 
-    const rewards = userData.rewards || [];
-    if (rewards.includes(reward_id)) {
-      return res.status(400).json({ error: 'Reward already added to the user' });
+    if (String(achievementPkgId) !== String(userPkgId)) {
+      return res.status(403).json({
+        error: 'Package mismatch: this QR belongs to a different package than the user',
+      });
     }
 
-    // Allocate tokens and prepare Firestore updates
-    await allocateTokensToUser(uid, 'rewards', 'QR reward earned', { rewardId: reward_id });
+    // 4) Do everything atomically in a Firestore transaction
+    let newCurrentCompletedQrMilestones = null;
 
-    updates.claimedQrMilestones = admin.firestore.FieldValue.arrayUnion(unique_id);
-    updates.rewards = admin.firestore.FieldValue.arrayUnion(reward_id);
-    added = true;
+    const didUpdate = await db.runTransaction(async (t) => {
+      const snap = await t.get(userRef);
+      if (!snap.exists) throw new Error('USER_NOT_FOUND');
 
-    updates.completedMilestones = userData.completedMilestones
-      ? admin.firestore.FieldValue.increment(1)
-      : 1;
+      const data = snap.data() || {};
+      const claimedQrMilestones = data.claimedQrMilestones || [];
+      const rewards = data.rewards || [];
 
-    await userRef.update(updates);
+      // Duplicate checks (prevent double-claim/race conditions)
+      if (claimedQrMilestones.includes(unique_id)) {
+        throw new Error('QR_ALREADY_CLAIMED');
+      }
+      // if (rewards.includes(reward_id)) {
+      //   throw new Error('REWARD_ALREADY_ADDED');
+      // }
 
-    res.status(200).json({ message: 'QR reward claimed successfully' });
+      // Apply atomic updates
+      t.update(userRef, {
+        claimedQrMilestones: admin.firestore.FieldValue.arrayUnion(unique_id),
+        rewards: admin.firestore.FieldValue.arrayUnion(reward_id),
+        completedMilestones: admin.firestore.FieldValue.increment(1),
+        currentCompletedQrMilestones: admin.firestore.FieldValue.increment(1),
+      });
+
+      // Compute the new value to return
+      const current = Number(data.currentCompletedQrMilestones || 0);
+      newCurrentCompletedQrMilestones = current + 1;
+
+      return true;
+    });
+
+    // 5) Only allocate tokens after a successful transaction
+    if (didUpdate) {
+      await allocateTokensToUser(uid, 'rewards', 'QR reward earned', {
+        rewardId: reward_id,
+        achievementId,
+      });
+    }
+
+    return res.status(200).json({
+      message: 'QR reward claimed successfully',
+      currentCompletedQrMilestones: newCurrentCompletedQrMilestones,
+    });
   } catch (error) {
     console.error('Error claiming QR reward:', error);
-    res.status(500).json({ error: 'Failed to claim QR reward' });
+
+    if (error.message === 'QR_ALREADY_CLAIMED') {
+      return res.status(400).json({ error: 'QR code already claimed by the user' });
+    }
+    if (error.message === 'REWARD_ALREADY_ADDED') {
+      return res.status(400).json({ error: 'Reward already added to the user' });
+    }
+    if (error.message === 'USER_NOT_FOUND') {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    return res.status(500).json({ error: 'Failed to claim QR reward' });
   }
 }
 
@@ -1719,70 +1832,69 @@ export async function getAchievements(req, res) {
   }
 }
 
-
 export async function disableUserProfile(req, res) {
   const db = admin.firestore();
+  const { uid } = req.params;
+
+  if (!uid) {
+    return res.status(400).json({ error: 'UID is required.' });
+  }
+
   try {
-    const { uid } = req.params;
-
-    if (!uid) {
-      return res.status(400).json({ error: 'UID is required.' });
-    }
-
-    // 1. Disable the user in Firebase Auth
-    // This prevents them from logging in but preserves their data.
+    // 1. Disable user in Firebase Auth
     await admin.auth().updateUser(uid, { disabled: true });
-    console.log(`Successfully disabled user: ${uid} in Firebase Auth.`);
+    console.log(`User ${uid} disabled in Firebase Auth.`);
 
-    // 2. Update the user's status in Firestore to 'disabled'
-    // This is a "soft delete" that allows you to filter them out in your app.
-    const userRef = db.collection('users').doc(uid);
-    await userRef.update({ status: 'disabled' });
-    console.log(`Successfully marked user as disabled for UID: ${uid} in Firestore.`);
+    // 2. Update user's status in Firestore
+    await db.collection('users').doc(uid).update({ status: 'disabled' });
+    console.log(`User ${uid} marked disabled in Firestore.`);
 
-    // 3. (Optional) Send a confirmation email
-    try {
-      const userRecord = await admin.auth().getUser(uid);
-      if (userRecord.email) {
-        const mailOptions = {
-          from: process.env.EMAIL_USER,
-          to: userRecord.email,
-          subject: 'Your Runverse Account Has Been Disabled',
-          html: `
-          <div style="font-family: Arial, sans-serif; color: #333;">
-            <h2>Account Disabled</h2>
-            <p>Dear User,</p>
-            <p>
-            This is to confirm that your Runverse account has been disabled as per your request.
-            </p>
-            <p>
-            Your data is preserved, but you will not be able to log in. If you wish to reactivate your account, please contact support.
-            </p>
-            <p>
-            If you have any questions or believe this was a mistake, please contact our support team.
-            </p>
-            <br>
-            <p>Best regards,<br><strong>The Runverse Team</strong></p>
-          </div>
-          `,
-        };
-        await transporter.sendMail(mailOptions);
-        console.log(`Disabled confirmation email sent to ${userRecord.email}`);
+    // Send response immediately (no waiting for email)
+    res.status(200).json({ message: 'User disabled successfully.' });
+
+    // 3. Asynchronous email sending
+    (async () => {
+      try {
+        const userRecord = await admin.auth().getUser(uid);
+        if (userRecord.email) {
+          const mailOptions = {
+            from: process.env.EMAIL_USER,
+            to: userRecord.email,
+            subject: 'Your Runverse Account Has Been Disabled',
+            html: `
+              <div style="font-family: Arial, sans-serif; color: #333;">
+                <h2>Account Disabled</h2>
+                <p>Dear User,</p>
+                <p>
+                  This is to confirm that your Runverse account has been disabled as per your request.
+                </p>
+                <p>
+                  Your data is preserved, but you will not be able to log in. If you wish to reactivate your account, please contact support.
+                </p>
+                <p>
+                  If you have any questions or believe this was a mistake, please contact our support team.
+                </p>
+                <br>
+                <p>Best regards,<br><strong>The Runverse Team</strong></p>
+              </div>
+            `,
+          };
+          await transporter.sendMail(mailOptions);
+          console.log(`Confirmation email sent to ${userRecord.email}`);
+        }
+      } catch (emailError) {
+        console.warn(`Email sending error for user ${uid}:`, emailError);
       }
-    } catch (emailError) {
-      console.warn(`Could not send disabled confirmation email for UID ${uid}:`, emailError);
-    }
+    })();
 
-    res.status(200).json({ message: 'User disabled successfully' });
   } catch (error) {
     console.error(`Error disabling user ${uid}:`, error);
 
-    // Handle cases where the user might not exist
     if (error.code === 'auth/user-not-found') {
       return res.status(404).json({ error: 'User not found', details: error.message });
     }
 
-    res.status(500).json({ error: 'Failed to disable user', details: error.message });
+    return res.status(500).json({ error: 'Failed to disable user', details: error.message });
   }
 }
 
