@@ -25,6 +25,82 @@ export const getAllTeams = async (req, res) => {
  * - Creates team doc with initial assignments (full distance to creator)
  * - Added try/catch around uploadToWordPress to handle upload errors gracefully
  */
+// export const createTeam = async (req, res) => {
+//   const db = admin.firestore();
+//   try {
+//     const {
+//       uid,
+//       member_limit,
+//       name,
+//       distance, // should be passed from frontend/package
+//     } = req.body;
+//     const created_by = uid;
+//     let logo = "";
+
+//     if (!created_by || !member_limit || !name || !distance) {
+//       return res.status(400).json({ error: 'Missing required fields' });
+//     }
+
+//     // Check if user is already part of a team
+//     const userRef = db.collection('users').doc(uid);
+//     const userSnap = await userRef.get();
+//     if (!userSnap.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+//     const userData = userSnap.data();
+//     if (userData.teamId) {
+//       return res.status(400).json({ error: 'You are already part of a team' });
+//     }
+
+//     // Added error handling for logo upload to avoid crashing team creation if upload fails
+//     if (req.file) {
+//       try {
+//         const logoUrl = await uploadToWordPress(req.file);
+//         logo = logoUrl; // Save the image URL in logo
+//         console.log('Image uploaded successfully:', logo);
+//       } catch (uploadError) {
+//         console.error('Error uploading logo:', uploadError);
+//         // Assign a default example image URL if upload fails
+//         logo = 'https://placehold.co/600x400/000000/FFFFFF/png'; // <-- Replace with your placeholder image URL
+//         console.log('Using default logo due to upload failure:', logo);
+//       }
+//     } else {
+//       // If no file provided, optionally assign default logo here too
+//       logo = 'https://placehold.co/600x400/000000/FFFFFF/png'; // Optional fallback if no logo uploaded at all
+//     }
+
+//     // Create initial assignments with full distance to creator
+//     const assignments = { [created_by]: Number(distance) };
+
+//     const newTeam = {
+//       created_at: admin.firestore.FieldValue.serverTimestamp(),
+//       created_by,
+//       logo,
+//       member_limit: Number(member_limit),
+//       members: 1,
+//       name,
+//       users: [created_by],
+//       distance: Number(distance),
+//       runStatus: 'waiting',
+//       startTime: null,
+//       assignments,
+//       completed: [],
+//     };
+
+//     const teamRef = await db.collection('teams').add(newTeam);
+
+//     // Save teamId and goal in users collection as well
+//     await db.collection('users').doc(created_by).update({ 
+//       teamId: teamRef.id,
+//       goal: Number(distance),
+//     });
+
+//     return res.status(201).json({ teamId: teamRef.id, ...newTeam });
+//   } catch (error) {
+//     console.error('Error creating team:', error);
+//     return res.status(500).json({ error: 'Failed to create team' });
+//   }
+// };
 export const createTeam = async (req, res) => {
   const db = admin.firestore();
   try {
@@ -48,6 +124,10 @@ export const createTeam = async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
     const userData = userSnap.data();
+
+    // Extract eventId and packageId from the user data
+    const { eventId, packageId } = userData;
+
     if (userData.teamId) {
       return res.status(400).json({ error: 'You are already part of a team' });
     }
@@ -83,6 +163,8 @@ export const createTeam = async (req, res) => {
       distance: Number(distance),
       runStatus: 'waiting',
       startTime: null,
+      eventId,  // Include eventId in the new team
+      packageId, // Include packageId in the new team
       assignments,
       completed: [],
     };
@@ -101,6 +183,8 @@ export const createTeam = async (req, res) => {
     return res.status(500).json({ error: 'Failed to create team' });
   }
 };
+
+
 
 /**
  * Join Team
@@ -536,6 +620,8 @@ export const completeUserRun = async (req, res) => {
         id: teamSnap.id,  // Firestore doc ID
         ...team,          // all other fields
       };
+
+      console.log(fullTeam)
 
       await completeTeamRun(fullTeam);
     }
