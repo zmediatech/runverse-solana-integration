@@ -1,7 +1,7 @@
 // import messaging from '@react-native-firebase/messaging'; // Only for mobile app
 import admin from '../config/firebase.js'; // Server-side usage
 
-export async function sendPushNotification(token, title, body) {
+export async function sendPushNotification(token, title, body, link = '/') {
   const message = {
     token,
     notification: {

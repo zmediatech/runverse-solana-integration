@@ -1905,7 +1905,7 @@ export async function disableUserProfile(req, res) {
 
 // SEND TEST PUSH NOTIFICATION TO USER BY UID
 export async function sendTestNotification(req, res) {
-  const { uid, message } = req.body;
+  const { uid, message, link } = req.body;
 
   if (!uid) {
     return res.status(400).json({ error: 'User ID (uid) is required' });
@@ -1933,7 +1933,8 @@ export async function sendTestNotification(req, res) {
     await sendPushNotification(
       fcmToken,
       'Runverse Test Notification 🚀',
-      message
+      message,
+      link
     );
 
     return res.status(200).json({ message: 'Test notification sent successfully' });
