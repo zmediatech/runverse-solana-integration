@@ -487,28 +487,33 @@ export async function loginUser(req, res) {
 
     // --- FCM Token Update and Notification ---
     try {
-      let notificationTokenToSend = fcmToken; // Initialize with provided fcmToken
+      const usersRef = db.collection('users').doc(localId);
+
+      // (Re)read user doc to have latest
+      let userDoc = await usersRef.get();
+      let notificationTokenToSend = fcmToken || ''; // Initialize with provided fcmToken
 
       if (fcmToken) {
         // Update FCM token in Firestore if provided in the request
-        await db.collection('users').doc(localId).update({ fcmToken });
+        // await db.collection('users').doc(localId).update({ fcmToken });
+        await usersRef.set({ fcmToken }, { merge: true });
       } else {
         // If no fcmToken in the request, try to fetch it from Firestore
         // Re-fetch userDoc if it was not found or if we need the latest data after wooCustomerId update
-        if (!userDoc.exists || !userDoc.data().fcmToken) { // Check if fcmToken was already in userDoc
-            userDoc = await db.collection('users').doc(localId).get();
-        }
-
+        if (!userDoc.exists) userDoc = await usersRef.get();
         if (userDoc.exists) {
           notificationTokenToSend = userDoc.data().fcmToken || '';
-        } else {
-          console.log('User not found in Firestore for FCM token retrieval.');
         }
       }
 
       // Send notification if a valid fcmToken is available
       if (notificationTokenToSend) {
-        await sendPushNotification(notificationTokenToSend, 'Login Successful', 'Welcome back to Runverse!');
+        await sendPushNotification(
+          notificationTokenToSend,
+          'Login Successful',
+          'Welcome back to Runverse!',
+          '/app/home' // optional: where to go on click
+        );
       } else {
         console.log('No FCM token found or provided for sending login notification.');
       }

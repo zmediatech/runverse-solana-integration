@@ -8,6 +8,21 @@ export async function sendPushNotification(token, title, body) {
       title,
       body,
     },
+     // 🔹 Web push specific (critical for good browser behavior)
+    webpush: {
+      fcmOptions: { link }, // opens this URL on click
+      headers: {
+        TTL: '300' // seconds
+      },
+      notification: {
+        icon: '/logo.png',
+        badge: '/logo.png',     // optional (also in public/)
+        requireInteraction: false, // keep it simple
+        // You can add actions if you like:
+        // actions: [{ action: 'open', title: 'Open' }],
+      }
+    },
+
     android: {
       notification: {
         title,
