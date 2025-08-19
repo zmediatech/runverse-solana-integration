@@ -360,7 +360,9 @@ import { saveHistory } from './historyController.js';
 
 export const completeRun = async (req, res) => {
   const { uid, duration } = req.body;
-  if (!uid || !duration) return res.status(400).json({ error: 'uid and duration are required' });
+  if (!uid || duration == null) {
+    return res.status(400).json({ error: 'uid and duration are required' });
+  }
 
   try {
     const userDoc = await admin.firestore().collection('users').doc(uid).get();
@@ -368,44 +370,83 @@ export const completeRun = async (req, res) => {
 
     const userData = userDoc.data();
     const { name, picture = '', eventId, packageId } = userData;
-    if (!eventId || !packageId) return res.status(400).json({ error: 'User does not have valid eventId or packageId' });
+    if (!eventId || !packageId) {
+      return res.status(400).json({ error: 'User does not have valid eventId or packageId' });
+    }
 
-    const existingRuns = await Leaderboard.find({ eventId, packageId }).sort({ duration: 1 });
+    // Keep stable order among equal durations: older (created first) stays ahead.
+    const existingRuns = await Leaderboard
+      .find({ eventId, packageId })
+      .sort({ duration: 1, createdAt: 1, _id: 1 })
+      .lean(); // lean: cheaper for read, we re-identify by _id later
 
-    let inserted = false, userRank = null;
-    let updatedRuns = [], currentRank = 1, prevDuration = null, prevRank = 1;
+    // Build merged array, inserting the new run AFTER all equal durations
+    const merged = [];
+    let inserted = false;
 
-    for (let i = 0; i <= existingRuns.length; i++) {
-      if (!inserted && (i === existingRuns.length || existingRuns[i].duration > duration)) {
-        updatedRuns.push({ uid, name, picture, eventId, packageId, duration, rank: currentRank });
-        userRank = currentRank;
+    for (let i = 0; i < existingRuns.length; i++) {
+      const run = existingRuns[i];
+
+      // Insert point: first row with duration > new duration
+      if (!inserted && run.duration > duration) {
+        merged.push({ uid, name, picture, eventId, packageId, duration, _isNew: true });
         inserted = true;
-        currentRank++;
       }
-      if (i < existingRuns.length) {
-        const run = existingRuns[i];
-        run.rank = (prevDuration !== null && run.duration === prevDuration) ? prevRank : currentRank;
-        if (run.rank === currentRank) prevRank = currentRank;
-        prevDuration = run.duration;
-        updatedRuns.push(run);
-        currentRank++;
+
+      merged.push(run);
+    }
+
+    // If not inserted yet, append at the end (this also handles "equal duration" case → after equals)
+    if (!inserted) {
+      merged.push({ uid, name, picture, eventId, packageId, duration, _isNew: true });
+    }
+
+    // Now assign UNIQUE ranks sequentially (no ties)
+    let currentRank = 1;
+    for (const item of merged) {
+      item.rank = currentRank++;
+    }
+
+    // Persist: update existing docs' ranks; insert the new one
+    const bulk = Leaderboard.collection.initializeUnorderedBulkOp();
+    let newDocData = null;
+
+    for (const item of merged) {
+      if (item._id) {
+        bulk.find({ _id: item._id }).updateOne({ $set: { rank: item.rank } });
+      } else if (item._isNew) {
+        newDocData = {
+          uid: item.uid,
+          name: item.name,
+          picture: item.picture,
+          eventId: item.eventId,
+          packageId: item.packageId,
+          duration: item.duration,
+          rank: item.rank,
+        };
       }
     }
 
-    for (const run of updatedRuns) {
-      if (run._id) await Leaderboard.findByIdAndUpdate(run._id, { rank: run.rank });
+    if (bulk.length > 0) {
+      await bulk.execute();
     }
-    const newRun = updatedRuns.find(r => !r._id);
-    if (newRun) await new Leaderboard(newRun).save();
+    if (newDocData) {
+      await new Leaderboard(newDocData).save();
+    }
 
     try { await saveHistory(uid); } catch (err) { console.error('Failed to save history:', err); }
 
-    return res.status(200).json({ uid, name, picture, eventId, packageId, duration, rank: userRank, message: 'Run recorded successfully' });
+    const userRank = merged.find(x => x._isNew)?.rank;
+    return res.status(200).json({
+      uid, name, picture, eventId, packageId, duration, rank: userRank,
+      message: 'Run recorded successfully'
+    });
   } catch (error) {
     console.error('Error in completeRun:', error);
     return res.status(500).json({ error: 'Failed to record run' });
   }
 };
+
 
 export const completeTeamRun = async (team) => {
   try {
