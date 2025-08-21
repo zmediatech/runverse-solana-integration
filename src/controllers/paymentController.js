@@ -338,6 +338,7 @@ import Wallet from '../models/Wallet.js';
 import Achievement from '../models/Achievement.js';
 import admin from '../config/firebase.js';
 import { allocateTokensToUser } from './blockchainController.js';
+import { joinLuckyDraw } from './luckyDrawController.js';
 
 export const createPaymentIntent = async (req, res) => {
   const { uid, packageId } = req.body;
@@ -711,7 +712,9 @@ export const payWithWallet = async (req, res) => {
     // Try to join lucky draw (non-blocking)
     try {
       if (pkg.eventId) {
-        await joinLuckyDraw(pkg.eventId, uid);
+        console.log(`Attempting to join lucky draw for event ID: ${pkg.eventId}`);
+        const lres = await joinLuckyDraw(pkg.eventId, uid);
+        console.log(lres.status, lres.message);
       }
     } catch (error) {
       console.log("Lucky draw cannot be joined:", error.message);

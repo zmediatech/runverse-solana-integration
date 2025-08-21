@@ -862,11 +862,13 @@ export const updateLuckyDraw = async (req, res) => {
 };
 
 // User joins a lucky draw
-export const joinLuckyDraw = async (userId, eventId) => {
+export const joinLuckyDraw = async (eventId, userId) => {
   try {
+    console.log('Joining lucky draw for eventId:', eventId, 'by userId:', userId);
     const luckyDraw = await LuckyDraw.findOne({ eventId });
 
     if (!luckyDraw) {
+      console.error('Lucky draw not found for eventId:', eventId);
       return { success: false, message: 'Lucky draw not found for this event.' };
     }
 
