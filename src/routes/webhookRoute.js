@@ -218,7 +218,8 @@ router.post('/webhook', async (req, res) => {
         const achievement = await Achievement.findOne({ pkg_id: packageId });
         const totalMilestones = achievement?.milestone_count || 0;
 
-        joinLuckyDraw(eventId, firebaseUID);
+        const luckydrawres = await joinLuckyDraw(eventId, firebaseUID);
+        console.log(`Lucky draw join result: ${luckydrawres}`);
 
         await admin.firestore().collection('users').doc(firebaseUID).set(
           {
