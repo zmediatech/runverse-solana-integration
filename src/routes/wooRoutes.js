@@ -92,10 +92,25 @@ router.get('/products', async (req, res) => {
 
   try {
     const products = await getProductsFromWooCommerce(queryParams);
-    res.json(products);
+
+    // Map the products to include only the required data
+    const filteredProducts = products.map(product => ({
+      name: product.name, // Adjust according to the actual field name in the API response
+      price: product.price, // Adjust according to the actual field name in the API response
+      original_price: product.original_price, // Adjust according to the actual field name in the API response
+      image_url: product.image_url, // Adjust according to the actual field name in the API response
+      rating: product.rating, // Adjust according to the actual field name in the API response
+      reviews: product.reviews, // Adjust according to the actual field name in the API response
+      category: product.category, // Adjust according to the actual field name in the API response
+      discount: `${((product.original_price - product.price) / product.original_price * 100).toFixed(0)}% OFF`, // Assuming original_price and price are available
+      description: product.description, // Adjust according to the actual field name in the API response
+    }));
+
+    res.json(filteredProducts);
   } catch (error) {
     res.status(500).send('Failed to fetch products.');
   }
 });
+
 
 export default router;
