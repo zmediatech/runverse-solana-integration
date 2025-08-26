@@ -81,3 +81,13 @@ export async function getVendorById(vendorId) {
     throw error;
   }
 }
+
+export async function getProductsFromWooCommerce(queryParams) {
+  try {
+    const response = await api.get('products', { ...queryParams });
+    return response.data;
+  } catch (error) {
+    console.error('WooCommerce API Error:', error.response?.data || error.message);
+    throw error;
+  }
+};

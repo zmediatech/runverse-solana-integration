@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAllProducts, getAllVendors, getVendorById } from '../utils/woocommerce.js';   
+import { getAllProducts, getAllVendors, getVendorById, getProductsFromWooCommerce } from '../utils/woocommerce.js';   
 
 
 const router = express.Router();
@@ -30,6 +30,71 @@ router.get('/get-url/:vendorId', async (req, res) => {
     res.json(vendor);
   } catch (error) {
     res.status(500).json({ error: error.message || 'Failed to fetch vendor' });
+  }
+});
+
+router.get('/products', async (req, res) => {
+  const {
+    search,
+    slug,
+    after,
+    before,
+    exclude,
+    include,
+    offset,
+    order,
+    orderby,
+    type,
+    sku,
+    featured,
+    category,
+    brand,
+    tag,
+    attributes,
+    on_sale,
+    min_price,
+    max_price,
+    stock_status,
+    catalog_visibility,
+    rating,
+    return_price_range,
+    return_attribute_counts,
+    return_rating_counts,
+  } = req.query;
+
+  const queryParams = {
+    search,
+    slug,
+    after,
+    before,
+    exclude,
+    include,
+    offset,
+    order,
+    orderby,
+    type,
+    sku,
+    featured,
+    category,
+    brand,
+    tag,
+    attributes,
+    on_sale,
+    min_price,
+    max_price,
+    stock_status,
+    catalog_visibility,
+    rating,
+    return_price_range,
+    return_attribute_counts,
+    return_rating_counts,
+  };
+
+  try {
+    const products = await getProductsFromWooCommerce(queryParams);
+    res.json(products);
+  } catch (error) {
+    res.status(500).send('Failed to fetch products.');
   }
 });
 
