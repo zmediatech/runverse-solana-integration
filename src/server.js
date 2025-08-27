@@ -31,12 +31,33 @@ import cartRoutes from './routes/cartRoutes.js';
 
 const app = express();
 
+const ALLOWED_ORIGINS = (process.env.APP_ORIGIN ?? '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: (origin, cb) => {
+    // allow curl/Postman (no Origin header)
+    if (!origin) return cb(null, true);
+    // exact-match only
+    return cb(null, ALLOWED_ORIGINS.includes(origin));
+  },
+  credentials: true, // <-- REQUIRED for cookies
+  methods: ['GET','POST','PUT','DELETE','OPTIONS'],
+  allowedHeaders: ['Content-Type','Authorization'],
+}));
+
+app.options('*', cors());
+
+app.set('trust proxy', 1);
+
 // 🛑 Mount webhook before JSON parsing
 app.use('/api', webhookRoutes);
 
 // ✅ Parse JSON body
 app.use(express.json());
-app.use(cors());
+// app.use(cors());
 
 // 🔥 Initialize Firebase
 initializeFirebase();
