@@ -94,12 +94,18 @@ router.get('/products', async (req, res) => {
     const products = await getProductsFromWooCommerce(queryParams);
 
     const filteredProducts = products.map(product => {
-      const regular = parseFloat(product.prices?.regular_price || 0);
-      const sale = parseFloat(product.prices?.sale_price || 0);
-      const current = parseFloat(product.prices?.price || 0);
+      const regular = product.prices?.regular_price
+
+      const sale = product.prices?.sale_price && product.prices.sale_price !== "0"
+        ? Number(product.prices.sale_price)
+        : null;
+
+      const current = product.prices?.price
+        ? Number(product.prices.price)
+        : null;
 
       let discount = null;
-      if (regular > sale) {
+      if (regular && sale && regular > sale) {
         discount = `${(((regular - sale) / regular) * 100).toFixed(0)}% OFF`;
       }
 
@@ -108,7 +114,7 @@ router.get('/products', async (req, res) => {
         name: product.name,
         slug: product.slug,
         permalink: product.permalink,
-        price: current,
+        price: product.price,
         regular_price: regular,
         sale_price: sale,
         discount,
