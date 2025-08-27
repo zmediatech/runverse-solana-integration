@@ -36,20 +36,24 @@ const ALLOWED_ORIGINS = (process.env.APP_ORIGIN ?? '')
   .map(s => s.trim())
   .filter(Boolean);
 
-app.use(cors({
-  origin: (origin, cb) => {
-    // allow curl/Postman (no Origin header)
-    if (!origin) return cb(null, true);
-    // exact-match only
-    return cb(null, ALLOWED_ORIGINS.includes(origin));
-  },
-  credentials: true, // <-- REQUIRED for cookies
-  methods: ['GET','POST','PUT','DELETE','OPTIONS'],
-  allowedHeaders: ['Content-Type','Authorization'],
-}));
+// app.use(cors({
+//   origin: (origin, cb) => {
+//     // allow curl/Postman (no Origin header)
+//     if (!origin) return cb(null, true);                 // Postman/curl
+//     if (ALLOWED_ORIGINS.includes(origin)) return cb(null, origin);
+//     if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return cb(null, origin);
+//     // exact-match only
+//     return cb(null, ALLOWED_ORIGINS.includes(origin));
+//   },
+//   credentials: true, // <-- REQUIRED for cookies
+//   methods: ['GET','POST','PUT','DELETE','OPTIONS'],
+//   allowedHeaders: ['Content-Type','Authorization'],
+// }));
+
+app.use(cors({ origin: true, credentials: true }));
 
 // app.options('*', cors());
-app.options(/^\/api\/.*/, cors());
+app.options(/.*/, cors());
 
 app.set('trust proxy', 1);
 
