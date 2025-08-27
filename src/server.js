@@ -48,7 +48,8 @@ app.use(cors({
   allowedHeaders: ['Content-Type','Authorization'],
 }));
 
-app.options('*', cors());
+// app.options('*', cors());
+app.options(/^\/api\/.*/, cors());
 
 app.set('trust proxy', 1);
 
