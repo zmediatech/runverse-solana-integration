@@ -35,81 +35,31 @@ router.get('/get-url/:vendorId', async (req, res) => {
 
 router.get('/products', async (req, res) => {
   const {
-    search,
-    slug,
-    after,
-    before,
-    exclude,
-    include,
-    offset,
-    order,
-    orderby,
-    type,
-    sku,
-    featured,
-    category,
-    brand,
-    tag,
-    attributes,
-    on_sale,
-    min_price,
-    max_price,
-    stock_status,
-    catalog_visibility,
-    rating,
-    return_price_range,
-    return_attribute_counts,
+    search, slug, after, before, exclude, include, offset, order, orderby, type,
+    sku, featured, category, brand, tag, attributes, on_sale, min_price, max_price,
+    stock_status, catalog_visibility, rating, return_price_range, return_attribute_counts,
     return_rating_counts,
-    per_page,
+    // NEW:
     page,
+    per_page,
   } = req.query;
 
   const queryParams = {
-    search,
-    slug,
-    after,
-    before,
-    exclude,
-    include,
-    offset,
-    order,
-    orderby,
-    type,
-    sku,
-    featured,
-    category,
-    brand,
-    tag,
-    attributes,
-    on_sale,
-    min_price,
-    max_price,
-    stock_status,
-    catalog_visibility,
-    rating,
-    return_price_range,
-    return_attribute_counts,
+    search, slug, after, before, exclude, include, offset, order, orderby, type,
+    sku, featured, category, brand, tag, attributes, on_sale, min_price, max_price,
+    stock_status, catalog_visibility, rating, return_price_range, return_attribute_counts,
     return_rating_counts,
-    per_page,
     page,
+    per_page,
+    status: 'publish', // optional: ensure only published products
   };
 
   try {
-    const products = await getProductsFromWooCommerce(queryParams);
+    const { items, meta } = await getProductsFromWooCommerce(queryParams);
 
-    const filteredProducts = products.map(product => {
-      const regular = product.prices?.regular_price
-        ? Number(product.prices.regular_price)
-        : null;
-
-      const sale = product.prices?.sale_price && product.prices.sale_price !== "0"
-        ? Number(product.prices.sale_price)
-        : null;
-
-      const current = product.prices?.price
-        ? Number(product.prices.price)
-        : null;
-
+    const data = items.map((product) => {
+      const regular = product.regular_price ? Number(product.regular_price) : null;
+      const sale = product.sale_price && product.sale_price !== '0' ? Number(product.sale_price) : null;
       let discount = null;
       if (regular && sale && regular > sale) {
         discount = `${(((regular - sale) / regular) * 100).toFixed(0)}% OFF`;
@@ -124,26 +74,27 @@ router.get('/products', async (req, res) => {
         regular_price: product.regular_price,
         sale_price: product.sale_price,
         discount,
-        currency_symbol: product.prices?.currency_symbol || '',
+        currency_symbol: '', // REST API doesn’t return symbol here
         image_url: product.images?.[0]?.src || null,
-        thumbnail: product.images?.[0]?.thumbnail || null,
+        thumbnail: product.images?.[0]?.src || null, // REST has no 'thumbnail' field; reuse src
         rating: product.average_rating,
-        review_count: product.review_count,
-        category: product.categories?.map(c => c.name) || [],
-        brand: product.brands?.map(b => b.name) || [],
+        review_count: product.rating_count,
+        category: product.categories?.map((c) => c.name) || [],
+        brand: product.brands?.map(b => b.name) || [], // REST core doesn’t include brands unless a plugin exposes it
         description: product.short_description,
         full_description: product.description,
-        in_stock: product.is_in_stock,
-        stock_text: product.stock_availability?.text || '',
+        in_stock: product.stock_status === 'instock',
+        stock_text: product.stock_status || '',
       };
     });
 
-    res.json(filteredProducts);
+    res.json({ data, meta });
   } catch (error) {
     console.error(error);
     res.status(500).send('Failed to fetch products.');
   }
 });
+
 
 
 export default router;

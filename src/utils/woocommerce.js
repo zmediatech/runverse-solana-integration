@@ -82,31 +82,37 @@ export async function getVendorById(vendorId) {
   }
 }
 
-export async function getProductsFromWooCommerce(queryParams = {}) {
+export async function getProductsFromWooCommerce(queryParams) {
   try {
-    // default to 100 per page (Woo max = 100)
-    const per_page = Number(queryParams.per_page) || 100;
+    const page = Number(queryParams.page) > 0 ? Number(queryParams.page) : 1;
+    const per_page =
+      Number(queryParams.per_page) > 0 && Number(queryParams.per_page) <= 100
+        ? Number(queryParams.per_page)
+        : 20; // pick your default
 
-    // carry through your filters (search, category, etc.)
-    const baseParams = { ...queryParams, per_page };
+    // Pass through all filters, but ensure page/per_page are set
+    const params = { ...queryParams, page, per_page };
 
-    let page = Number(queryParams.page) || 1;
-    let all = [];
+    const res = await api.get('products', params);
 
-    while (true) {
-      const res = await api.get('products', { ...baseParams, page });
-      const items = res.data || [];
-      all = all.concat(items);
+    // WooCommerce REST gives totals in headers
+    const total = Number(res.headers?.['x-wp-total'] ?? 0);
+    const totalPages = Number(res.headers?.['x-wp-totalpages'] ?? 0);
 
-      // stop if fewer than per_page were returned (last page)
-      if (items.length < per_page) break;
-
-      page += 1;
-    }
-
-    return all;
+    return {
+      items: res.data || [],
+      meta: {
+        page,
+        per_page,
+        total,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1,
+      },
+    };
   } catch (error) {
     console.error('WooCommerce API Error:', error.response?.data || error.message);
     throw error;
   }
 }
+
