@@ -27,6 +27,7 @@ import eventRoutes from './routes/eventRoutes.js';
 import blockchainRoutes from './routes/blockchainRoutes.js';
 import adRoutes from './routes/adRoutes.js';
 import luckyDrawRoutes from './routes/luckyDrawRoutes.js';
+import cartRoutes from './routes/cartRoutes.js';
 
 const app = express();
 
@@ -63,6 +64,7 @@ app.use('/api/blockchain', blockchainRoutes);
 app.use('/api/ads', adRoutes);
 app.use('/api/luckydraws', luckyDrawRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/cart', cartRoutes); 
 
 // Health check
 app.get('/', (req, res) => {
