@@ -93,21 +93,42 @@ router.get('/products', async (req, res) => {
   try {
     const products = await getProductsFromWooCommerce(queryParams);
 
-    // Map the products to include only the required data
-    const filteredProducts = products.map(product => ({
-      name: product.name, // Adjust according to the actual field name in the API response
-      price: product.price, // Adjust according to the actual field name in the API response
-      original_price: product.original_price, // Adjust according to the actual field name in the API response
-      image_url: product.image_url, // Adjust according to the actual field name in the API response
-      rating: product.rating, // Adjust according to the actual field name in the API response
-      reviews: product.reviews, // Adjust according to the actual field name in the API response
-      category: product.category, // Adjust according to the actual field name in the API response
-      discount: `${((product.original_price - product.price) / product.original_price * 100).toFixed(0)}% OFF`, // Assuming original_price and price are available
-      description: product.description, // Adjust according to the actual field name in the API response
-    }));
+    const filteredProducts = products.map(product => {
+      const regular = parseFloat(product.prices?.regular_price || 0);
+      const sale = parseFloat(product.prices?.sale_price || 0);
+      const current = parseFloat(product.prices?.price || 0);
+
+      let discount = null;
+      if (regular > sale) {
+        discount = `${(((regular - sale) / regular) * 100).toFixed(0)}% OFF`;
+      }
+
+      return {
+        id: product.id,
+        name: product.name,
+        slug: product.slug,
+        permalink: product.permalink,
+        price: current,
+        regular_price: regular,
+        sale_price: sale,
+        discount,
+        currency_symbol: product.prices?.currency_symbol || '',
+        image_url: product.images?.[0]?.src || null,
+        thumbnail: product.images?.[0]?.thumbnail || null,
+        rating: product.average_rating,
+        review_count: product.review_count,
+        category: product.categories?.map(c => c.name) || [],
+        brand: product.brands?.map(b => b.name) || [],
+        description: product.short_description,
+        full_description: product.description,
+        in_stock: product.is_in_stock,
+        stock_text: product.stock_availability?.text || '',
+      };
+    });
 
     res.json(filteredProducts);
   } catch (error) {
+    console.error(error);
     res.status(500).send('Failed to fetch products.');
   }
 });
