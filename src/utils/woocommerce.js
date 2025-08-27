@@ -82,12 +82,31 @@ export async function getVendorById(vendorId) {
   }
 }
 
-export async function getProductsFromWooCommerce(queryParams) {
+export async function getProductsFromWooCommerce(queryParams = {}) {
   try {
-    const response = await api.get('products', { ...queryParams });
-    return response.data;
+    // default to 100 per page (Woo max = 100)
+    const per_page = Number(queryParams.per_page) || 100;
+
+    // carry through your filters (search, category, etc.)
+    const baseParams = { ...queryParams, per_page };
+
+    let page = Number(queryParams.page) || 1;
+    let all = [];
+
+    while (true) {
+      const res = await api.get('products', { ...baseParams, page });
+      const items = res.data || [];
+      all = all.concat(items);
+
+      // stop if fewer than per_page were returned (last page)
+      if (items.length < per_page) break;
+
+      page += 1;
+    }
+
+    return all;
   } catch (error) {
     console.error('WooCommerce API Error:', error.response?.data || error.message);
     throw error;
   }
-};
+}

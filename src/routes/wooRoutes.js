@@ -60,6 +60,8 @@ router.get('/products', async (req, res) => {
     return_price_range,
     return_attribute_counts,
     return_rating_counts,
+    per_page,
+    page,
   } = req.query;
 
   const queryParams = {
@@ -88,6 +90,8 @@ router.get('/products', async (req, res) => {
     return_price_range,
     return_attribute_counts,
     return_rating_counts,
+    per_page,
+    page,
   };
 
   try {
@@ -95,6 +99,8 @@ router.get('/products', async (req, res) => {
 
     const filteredProducts = products.map(product => {
       const regular = product.prices?.regular_price
+        ? Number(product.prices.regular_price)
+        : null;
 
       const sale = product.prices?.sale_price && product.prices.sale_price !== "0"
         ? Number(product.prices.sale_price)
@@ -115,8 +121,8 @@ router.get('/products', async (req, res) => {
         slug: product.slug,
         permalink: product.permalink,
         price: product.price,
-        regular_price: regular,
-        sale_price: sale,
+        regular_price: product.regular_price,
+        sale_price: product.sale_price,
         discount,
         currency_symbol: product.prices?.currency_symbol || '',
         image_url: product.images?.[0]?.src || null,
