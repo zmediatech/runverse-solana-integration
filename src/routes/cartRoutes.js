@@ -30,12 +30,14 @@ const wc = axios.create({
 // ---- helpers ----
 const tokenHeader = (token) => ({ headers: { 'Cart-Token': token || '' } });
 
+const isProd = process.env.NODE_ENV === 'production';
+
 function setTokenCookie(res, token) {
   if (!token) return;
   res.cookie('cart_token', token, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: true, // for local HTTP dev you can make this conditional on NODE_ENV
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd, // for local HTTP dev you can make this conditional on NODE_ENV
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
   });
 }
