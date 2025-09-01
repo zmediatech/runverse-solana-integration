@@ -281,4 +281,109 @@ router.post('/checkout', async (req, res) => {
   }
 });
 
+// In cartRoutes.js
+router.post('/checkout/intent', async (req, res) => {
+  try {
+    const token = await ensureCartToken(req, res);
+
+    // Fetch cart for totals
+    const cartRes = await store.get('/cart', tokenHeader(token));
+    maybeRotateToken(req, res, cartRes);
+
+    const cart = cartRes.data;
+    const total = parseFloat(cart?.totals?.total_price || '0.00');
+
+    if (total <= 0) {
+      return res.status(400).json({ error: 'Cart has no payable total' });
+    }
+
+    // Stripe amount in cents
+    const amount = Math.round(total * 100);
+
+    // Use uid if you want to re-use your existing stripeCustomerId logic
+    const { uid, wooCustomerId } = req.body;
+
+    // Fetch or create Stripe customer (reuse your package controller logic)
+    let customerId;
+    if (uid) {
+      const userDoc = await admin.firestore().collection('users').doc(uid).get();
+      if (userDoc.exists && userDoc.data().stripeCustomerId) {
+        customerId = userDoc.data().stripeCustomerId;
+      } else {
+        const user = await admin.auth().getUser(uid);
+        const customer = await stripe.customers.create({
+          email: user.email,
+          metadata: { firebaseUID: uid },
+        });
+        customerId = customer.id;
+        await admin.firestore().collection('users').doc(uid).set(
+          { stripeCustomerId: customerId },
+          { merge: true }
+        );
+      }
+    }
+
+    const pi = await stripe.paymentIntents.create({
+      amount,
+      currency: cart.currency.toLowerCase(),
+      customer: customerId,
+      automatic_payment_methods: { enabled: true },
+      metadata: {
+        firebaseUID: uid || '',
+        wooCustomerId: wooCustomerId || '',
+        cart_token: token,
+      },
+    });
+
+    res.json({ clientSecret: pi.client_secret, id: pi.id });
+  } catch (err) {
+    console.error('Stripe intent error:', err);
+    res.status(500).json({ error: 'Failed to create PaymentIntent' });
+  }
+});
+
+router.post('/checkout/complete', async (req, res) => {
+  try {
+    const { paymentIntentId, wooCustomerId } = req.body;
+
+    const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
+    if (pi.status !== 'succeeded') {
+      return res.status(400).json({ error: `PaymentIntent not succeeded: ${pi.status}` });
+    }
+
+    // Pull cart snapshot again
+    const token = await ensureCartToken(req, res);
+    const cartRes = await store.get('/cart', tokenHeader(token));
+    const cart = cartRes.data;
+
+    // Build Woo order via REST API
+    const orderPayload = {
+      customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
+      payment_method: 'stripe_manual',
+      payment_method_title: 'Stripe',
+      set_paid: true,
+      transaction_id: pi.id,
+      currency: cart.currency,
+      billing: cart.billing_address,
+      shipping: cart.shipping_address,
+      line_items: cart.items.map(it => ({
+        product_id: it.id,
+        variation_id: it.variation_id,
+        quantity: it.quantity,
+      })),
+      shipping_lines: (cart.shipping_rates || []).map(rate => ({
+        method_title: rate.name,
+        total: String(rate.price),
+      })),
+    };
+
+    const orderRes = await wc.post('/orders', orderPayload);
+    res.json({ order: orderRes.data });
+  } catch (err) {
+    console.error('Woo order creation error:', err);
+    res.status(500).json({ error: 'Failed to complete checkout' });
+  }
+});
+
+
 export default router;
