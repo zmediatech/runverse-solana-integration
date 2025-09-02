@@ -189,7 +189,7 @@ router.delete('/coupons', async (req, res) => {
 // Body example: { billing_address: {...}, shipping_address: {...} }
 router.post('/customer', async (req, res) => {
   try {
-    const customerData = JSON.stringify(req.body, null, 2);
+    const customerData = req.body
     console.log('update-customer body:', customerData);
     const token = await ensureCartToken(req, res);
     console.log('TOKEN:', token);
