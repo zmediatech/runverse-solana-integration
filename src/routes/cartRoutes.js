@@ -302,7 +302,10 @@ router.post('/checkout/intent', async (req, res) => {
     }
 
     // Stripe amount in cents
-    const amount = Math.round(total * 100);
+    const amount = Number(cart?.totals?.total_price || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Cart has no payable total' });
+    }
 
     // Use uid if you want to re-use your existing stripeCustomerId logic
     const { uid, wooCustomerId } = req.body;
@@ -311,19 +314,27 @@ router.post('/checkout/intent', async (req, res) => {
     let customerId;
     if (uid) {
       const userDoc = await admin.firestore().collection('users').doc(uid).get();
-      if (userDoc.exists && userDoc.data().stripeCustomerId) {
-        customerId = userDoc.data().stripeCustomerId;
-      } else {
-        const user = await admin.auth().getUser(uid);
-        const customer = await stripe.customers.create({
-          email: user.email,
-          metadata: { firebaseUID: uid },
-        });
-        customerId = customer.id;
-        await admin.firestore().collection('users').doc(uid).set(
-          { stripeCustomerId: customerId },
-          { merge: true }
-        );
+      if (userDoc.exists) {
+      const userData = userDoc.data();
+      if (userData.stripeCustomerId) {
+        customerId = userData.stripeCustomerId;
+      }
+      // If wooCustomerId not provided in body, get from Firestore
+      if (!wooCustomerId && userData.wooCustomerId) {
+        req.body.wooCustomerId = userData.wooCustomerId;
+      }
+      }
+      if (!customerId) {
+      const user = await admin.auth().getUser(uid);
+      const customer = await stripe.customers.create({
+        email: user.email,
+        metadata: { firebaseUID: uid },
+      });
+      customerId = customer.id;
+      await admin.firestore().collection('users').doc(uid).set(
+        { stripeCustomerId: customerId },
+        { merge: true }
+      );
       }
     }
 
