@@ -361,10 +361,41 @@ router.post('/checkout/intent', async (req, res) => {
   }
 });
 
+// helper: remove empty-string / null / undefined keys (recursively)
+function pruneEmpty(o) {
+  if (o && typeof o === 'object') {
+    const out = Array.isArray(o) ? [] : {};
+    for (const [k, v] of Object.entries(o)) {
+      if (v === '' || v === null || typeof v === 'undefined') continue;
+      out[k] = (typeof v === 'object') ? pruneEmpty(v) : v;
+    }
+    return out;
+  }
+  return o;
+}
+
+// helper: coerce Woo shipping_lines from a selected rate
+function buildShippingLines(cart) {
+  // Store API commonly exposes selected rates per package:
+  // cart.shipping_rates = [{ package_id, rates: [...], selected_rate: { id, name, price }}, ...]
+  const lines = [];
+  const packages = cart?.shipping_rates || cart?.shipping_packages || [];
+  for (const pkg of packages) {
+    const sel = pkg.selected_rate || pkg?.rates?.find(r => r.selected);
+    if (!sel) continue;
+    // Woo expects: method_id, method_title, total (string)
+    lines.push({
+      method_id: String(sel.id || sel.rate_id || sel.method_id || 'manual'),
+      method_title: String(sel.name || sel.label || 'Shipping'),
+      total: String(sel.price ?? sel.total ?? '0'),
+    });
+  }
+  return lines;
+}
+
 router.post('/checkout/complete', async (req, res) => {
   try {
     const { paymentIntentId, wooCustomerId } = req.body;
-
     const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
     if (pi.status !== 'succeeded') {
       return res.status(400).json({ error: `PaymentIntent not succeeded: ${pi.status}` });
@@ -375,34 +406,124 @@ router.post('/checkout/complete', async (req, res) => {
     const cartRes = await store.get('/cart', tokenHeader(token));
     const cart = cartRes.data;
 
-    // Build Woo order via REST API
-    const orderPayload = {
+    // Build billing/shipping from cart, prune empties
+    let billing = pruneEmpty(cart?.billing_address || {});
+    let shipping = pruneEmpty(cart?.shipping_address || {});
+
+    // Backfill from Stripe if missing
+    const charge = (pi.charges && pi.charges.data && pi.charges.data[0]) || null;
+    const stripeEmail =
+      pi.receipt_email ||
+      charge?.billing_details?.email ||
+      charge?.receipt_email ||
+      null;
+
+    if (!billing.email && stripeEmail) billing.email = stripeEmail;
+    if (!billing.first_name && charge?.billing_details?.name) {
+      const parts = String(charge.billing_details.name).trim().split(/\s+/);
+      billing.first_name = parts[0];
+      if (!billing.last_name && parts.length > 1) billing.last_name = parts.slice(1).join(' ');
+    }
+
+    // If still missing a valid email, better to stop here with a clear error
+    if (!billing.email) {
+      return res.status(400).json({
+        error: 'Billing email is required to create Woo order (was empty).',
+      });
+    }
+
+    // Build line_items (Woo wants product_id, variation_id?, quantity)
+    const line_items = (cart?.items || []).map(it => ({
+      product_id: Number(it?.id),
+      // Only send variation_id if truthy
+      ...(it?.variation_id ? { variation_id: Number(it.variation_id) } : {}),
+      quantity: Number(it?.quantity || 1),
+    }));
+
+    if (!line_items.length) {
+      return res.status(400).json({ error: 'Cart is empty.' });
+    }
+
+    // Build shipping_lines
+    const shipping_lines = buildShippingLines(cart);
+
+    // Currency (Woo expects ISO code like "USD", "PKR")
+    const currency =
+      cart?.totals?.currency_code ||
+      cart?.currency ||
+      cart?.currency_code ||
+      undefined;
+
+    const orderPayload = pruneEmpty({
       customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
       payment_method: 'stripe_manual',
       payment_method_title: 'Stripe',
       set_paid: true,
       transaction_id: pi.id,
-      currency: cart.currency,
-      billing: cart.billing_address,
-      shipping: cart.shipping_address,
-      line_items: cart.items.map(it => ({
-        product_id: it.id,
-        variation_id: it.variation_id,
-        quantity: it.quantity,
-      })),
-      shipping_lines: (cart.shipping_rates || []).map(rate => ({
-        method_title: rate.name,
-        total: String(rate.price),
-      })),
-    };
+      currency,
+      billing,
+      shipping,
+      line_items,
+      shipping_lines,
+      // optional meta
+      meta_data: [
+        { key: 'cart_token', value: token },
+        { key: 'stripe_pi', value: pi.id },
+      ],
+    });
 
+    // Create order
     const orderRes = await wc.post('/orders', orderPayload);
     res.json({ order: orderRes.data });
   } catch (err) {
-    console.error('Woo order creation error:', err);
+    console.error('Woo order creation error (details):', err?.response?.data || err);
     res.status(500).json({ error: 'Failed to complete checkout' });
   }
 });
+
+
+// router.post('/checkout/complete', async (req, res) => {
+//   try {
+//     const { paymentIntentId, wooCustomerId } = req.body;
+
+//     const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
+//     if (pi.status !== 'succeeded') {
+//       return res.status(400).json({ error: `PaymentIntent not succeeded: ${pi.status}` });
+//     }
+
+//     // Pull cart snapshot again
+//     const token = await ensureCartToken(req, res);
+//     const cartRes = await store.get('/cart', tokenHeader(token));
+//     const cart = cartRes.data;
+
+//     // Build Woo order via REST API
+//     const orderPayload = {
+//       customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
+//       payment_method: 'stripe_manual',
+//       payment_method_title: 'Stripe',
+//       set_paid: true,
+//       transaction_id: pi.id,
+//       currency: cart.currency,
+//       billing: cart.billing_address,
+//       shipping: cart.shipping_address,
+//       line_items: cart.items.map(it => ({
+//         product_id: it.id,
+//         variation_id: it.variation_id,
+//         quantity: it.quantity,
+//       })),
+//       shipping_lines: (cart.shipping_rates || []).map(rate => ({
+//         method_title: rate.name,
+//         total: String(rate.price),
+//       })),
+//     };
+
+//     const orderRes = await wc.post('/orders', orderPayload);
+//     res.json({ order: orderRes.data });
+//   } catch (err) {
+//     console.error('Woo order creation error:', err);
+//     res.status(500).json({ error: 'Failed to complete checkout' });
+//   }
+// });
 
 
 export default router;
