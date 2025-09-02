@@ -5,6 +5,7 @@
 import express from 'express';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
+import admin from '../config/firebase.js';
 
 const router = express.Router();
 
