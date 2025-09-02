@@ -454,6 +454,7 @@ router.post('/checkout/complete', async (req, res) => {
       cart?.currency_code ||
       undefined;
 
+    console.log('Creating Woo order', { wooCustomerId, currency, billing, shipping, line_items, shipping_lines });
     const orderPayload = pruneEmpty({
       customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
       payment_method: 'stripe_manual',
@@ -523,7 +524,7 @@ router.post('/checkout/complete', async (req, res) => {
 //     console.error('Woo order creation error:', err);
 //     res.status(500).json({ error: 'Failed to complete checkout' });
 //   }
-// });
+// }); 
 
 
 export default router;
