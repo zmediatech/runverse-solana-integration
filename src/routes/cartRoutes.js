@@ -393,6 +393,44 @@ function buildShippingLines(cart) {
   return lines;
 }
 
+// --- helpers (add below maybeRotateToken) ---
+function clearTokenCookie(res) {
+  // must match options used when setting the cookie
+  res.clearCookie('cart_token', {
+    httpOnly: true,
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
+    path: '/', // important: match default path used in setTokenCookie
+  });
+}
+
+async function emptyStoreCart(token) {
+  // brute-force empty by removing each item (works across WC versions)
+  const cartRes = await store.get('/cart', tokenHeader(token));
+  const items = cartRes.data?.items || [];
+
+  await Promise.all(
+    items.map(it =>
+      store.post('/cart/remove-item', null, {
+        ...tokenHeader(token),
+        params: { key: it.key },
+      })
+    )
+  );
+
+  // optional: remove applied coupons too
+  const applied = cartRes.data?.coupons || [];
+  await Promise.all(
+    applied.map(c =>
+      store.post('/cart/remove-coupon', null, {
+        ...tokenHeader(token),
+        params: { code: c.code },
+      })
+    )
+  );
+}
+
+
 router.post('/checkout/complete', async (req, res) => {
   try {
     const { paymentIntentId, wooCustomerId } = req.body;
@@ -475,7 +513,15 @@ router.post('/checkout/complete', async (req, res) => {
 
     // Create order
     const orderRes = await wc.post('/orders', orderPayload);
-    res.json({ order: orderRes.data });
+
+    try {
+      await emptyStoreCart(token); // <-- token came from ensureCartToken earlier in this handler
+    } catch (err) {
+      console.warn('emptyStoreCart failed:', err?.response?.data || err?.message || err);
+    }
+    clearTokenCookie(res);
+
+    return res.json({ order: orderRes.data, cartCleared: true });
   } catch (err) {
     console.error('Woo order creation error (details):', err?.response?.data || err);
     res.status(500).json({ error: 'Failed to complete checkout' });
