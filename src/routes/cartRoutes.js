@@ -340,9 +340,11 @@ router.post('/checkout/intent', async (req, res) => {
       }
     }
 
+    console.log('Creating PaymentIntent', { amount, currency: cart.currency_code, customerId });
+
     const pi = await stripe.paymentIntents.create({
       amount,
-      currency: cart.currency.toLowerCase(),
+      currency: cart.currency_code.toLowerCase(),
       customer: customerId,
       automatic_payment_methods: { enabled: true },
       metadata: {
