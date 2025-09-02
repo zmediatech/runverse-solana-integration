@@ -6,6 +6,7 @@ import express from 'express';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import admin from '../config/firebase.js';
+import stripe from '../config/stripe.js';
 
 const router = express.Router();
 
