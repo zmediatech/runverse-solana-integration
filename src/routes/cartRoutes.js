@@ -720,6 +720,33 @@ router.get('/order-statuses', async (req, res) => {
   }
 });
 
+// Clear entire cart (items + coupons)
+// Body (optional): { resetToken?: boolean }
+router.delete('/clear', async (req, res) => {
+  try {
+    const token = await ensureCartToken(req, res);
+    const { resetToken = false } = req.body || {};
+
+    // Remove all items & coupons in the current Store API cart
+    await emptyStoreCart(token);
+
+    // Optionally clear the cart_token cookie (forces a brand-new cart next request)
+    if (resetToken) {
+      clearTokenCookie(res);
+      return res.json({ cleared: true, tokenReset: true });
+    }
+
+    // Return the (now empty) cart snapshot
+    const r = await store.get('/cart', tokenHeader(token));
+    maybeRotateToken(req, res, r);
+    return res.json({ cleared: true, cart: r.data });
+  } catch (e) {
+    console.error('Clear cart error:', e?.response?.data || e.message);
+    res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+  }
+});
+
+
 
 // router.post('/checkout/complete', async (req, res) => {
 //   try {
