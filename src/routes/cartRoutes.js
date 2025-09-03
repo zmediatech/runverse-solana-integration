@@ -528,6 +528,198 @@ router.post('/checkout/complete', async (req, res) => {
   }
 });
 
+// ---- ORDER ROUTES ----
+
+// Get orders for a customer
+// Query params: ?customer_id=123&page=1&per_page=10&status=any
+router.get('/orders', async (req, res) => {
+  try {
+    const { 
+      customer_id, 
+      page = 1, 
+      per_page = 10, 
+      status = 'any',
+      after,
+      before 
+    } = req.query;
+
+    if (!customer_id) {
+      return res.status(400).json({ message: 'customer_id is required' });
+    }
+
+    const params = {
+      customer: Number(customer_id),
+      page: Number(page),
+      per_page: Number(per_page),
+      orderby: 'date',
+      order: 'desc',
+    };
+
+    // Add status filter if not 'any'
+    if (status && status !== 'any') {
+      params.status = status;
+    }
+
+    // Add date filters if provided
+    if (after) {
+      params.after = after; // ISO 8601 format: 2023-01-01T00:00:00
+    }
+    if (before) {
+      params.before = before;
+    }
+
+    console.log('Fetching orders with params:', params);
+    
+    const response = await wc.get('/orders', { params });
+    const orders = response.data;
+
+    // Transform orders to include relevant frontend data
+    const transformedOrders = orders.map(order => ({
+      id: order.id,
+      number: order.number,
+      status: order.status,
+      date_created: order.date_created,
+      date_modified: order.date_modified,
+      total: order.total,
+      currency: order.currency,
+      payment_method: order.payment_method,
+      payment_method_title: order.payment_method_title,
+      transaction_id: order.transaction_id,
+      billing: order.billing,
+      shipping: order.shipping,
+      line_items: order.line_items.map(item => ({
+        id: item.id,
+        name: item.name,
+        product_id: item.product_id,
+        variation_id: item.variation_id,
+        quantity: item.quantity,
+        price: item.price,
+        total: item.total,
+        image: item.image?.src || null,
+        sku: item.sku,
+      })),
+      shipping_lines: order.shipping_lines,
+      coupon_lines: order.coupon_lines,
+      meta_data: order.meta_data?.filter(meta => 
+        ['cart_token', 'stripe_pi'].includes(meta.key)
+      ) || [],
+    }));
+
+    // Get pagination info from headers
+    const totalOrders = parseInt(response.headers['x-wp-total'] || '0');
+    const totalPages = parseInt(response.headers['x-wp-totalpages'] || '1');
+
+    res.json({
+      orders: transformedOrders,
+      pagination: {
+        current_page: Number(page),
+        per_page: Number(per_page),
+        total: totalOrders,
+        total_pages: totalPages,
+        has_next: Number(page) < totalPages,
+        has_previous: Number(page) > 1,
+      }
+    });
+
+  } catch (error) {
+    console.error('Error fetching orders:', error?.response?.data || error.message);
+    res.status(error.response?.status || 500).json({ 
+      message: 'Failed to fetch orders',
+      error: error?.response?.data || error.message 
+    });
+  }
+});
+
+// Get specific order details
+// URL: /orders/:orderId
+router.get('/orders/:orderId', async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const { customer_id } = req.query;
+
+    if (!orderId) {
+      return res.status(400).json({ message: 'orderId is required' });
+    }
+
+    console.log(`Fetching order ${orderId} details`);
+    
+    const response = await wc.get(`/orders/${orderId}`);
+    const order = response.data;
+
+    // Verify customer ownership if customer_id provided
+    if (customer_id && order.customer_id !== Number(customer_id)) {
+      return res.status(403).json({ message: 'Access denied to this order' });
+    }
+
+    // Transform order with full details
+    const transformedOrder = {
+      id: order.id,
+      number: order.number,
+      status: order.status,
+      date_created: order.date_created,
+      date_modified: order.date_modified,
+      total: order.total,
+      subtotal: order.subtotal,
+      total_tax: order.total_tax,
+      shipping_total: order.shipping_total,
+      discount_total: order.discount_total,
+      currency: order.currency,
+      currency_symbol: order.currency_symbol,
+      payment_method: order.payment_method,
+      payment_method_title: order.payment_method_title,
+      transaction_id: order.transaction_id,
+      customer_note: order.customer_note,
+      billing: order.billing,
+      shipping: order.shipping,
+      line_items: order.line_items.map(item => ({
+        id: item.id,
+        name: item.name,
+        product_id: item.product_id,
+        variation_id: item.variation_id,
+        quantity: item.quantity,
+        price: item.price,
+        total: item.total,
+        subtotal: item.subtotal,
+        tax_total: item.total_tax,
+        image: item.image?.src || null,
+        sku: item.sku,
+        meta_data: item.meta_data,
+      })),
+      shipping_lines: order.shipping_lines,
+      tax_lines: order.tax_lines,
+      fee_lines: order.fee_lines,
+      coupon_lines: order.coupon_lines,
+      refunds: order.refunds,
+      meta_data: order.meta_data,
+      order_key: order.order_key,
+      links: order._links,
+    };
+
+    res.json({ order: transformedOrder });
+
+  } catch (error) {
+    console.error('Error fetching order details:', error?.response?.data || error.message);
+    res.status(error.response?.status || 500).json({ 
+      message: 'Failed to fetch order details',
+      error: error?.response?.data || error.message 
+    });
+  }
+});
+
+// Get order statuses (useful for filtering)
+router.get('/order-statuses', async (req, res) => {
+  try {
+    const response = await wc.get('/orders/statuses');
+    res.json(response.data);
+  } catch (error) {
+    console.error('Error fetching order statuses:', error?.response?.data || error.message);
+    res.status(error.response?.status || 500).json({ 
+      message: 'Failed to fetch order statuses',
+      error: error?.response?.data || error.message 
+    });
+  }
+});
+
 
 // router.post('/checkout/complete', async (req, res) => {
 //   try {
