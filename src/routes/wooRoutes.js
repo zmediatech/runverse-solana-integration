@@ -1,5 +1,6 @@
 import express from 'express';
-import { getAllProducts, getAllVendors, getVendorById, getProductsFromWooCommerce } from '../utils/woocommerce.js';   
+import { getAllProducts, getAllVendors, getVendorById, getProductsFromWooCommerce, getCategoriesFromWooCommerce } from '../utils/woocommerce.js';   
+
 
 
 const router = express.Router();
@@ -92,6 +93,59 @@ router.get('/products', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).send('Failed to fetch products.');
+  }
+});
+
+/**
+ * NEW: Categories route
+ * Supports common WC params: page, per_page, search, parent, hide_empty, slug, include, exclude, order, orderby
+ * Example: GET /api/categories?parent=0&per_page=50&hide_empty=true
+ */
+router.get('/categories', async (req, res) => {
+  const {
+    page,
+    per_page,
+    search,
+    parent,         // category parent id (0 for top-level)
+    hide_empty,     // true/false
+    slug,
+    include,
+    exclude,
+    order,
+    orderby,        // 'name' | 'id' | 'slug' | 'menu_order' | 'include'
+  } = req.query;
+
+  const queryParams = {
+    page,
+    per_page,
+    search,
+    parent,
+    hide_empty,
+    slug,
+    include,
+    exclude,
+    order,
+    orderby,
+  };
+
+  try {
+    const { items, meta } = await getCategoriesFromWooCommerce(queryParams);
+
+    const data = items.map((cat) => ({
+      id: cat.id,
+      name: cat.name,
+      slug: cat.slug,
+      description: cat.description || '',
+      parent: cat.parent,
+      count: cat.count, // number of products
+      image_url: cat.image?.src || null,
+      menu_order: cat.menu_order ?? 0,
+    }));
+
+    res.json({ data, meta });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send('Failed to fetch categories.');
   }
 });
 

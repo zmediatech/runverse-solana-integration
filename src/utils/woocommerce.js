@@ -116,3 +116,65 @@ export async function getProductsFromWooCommerce(queryParams) {
   }
 }
 
+
+/**
+ * NEW: Categories with pagination/filters.
+ * Mirrors the { items, meta } shape used by getProductsFromWooCommerce.
+ * Supports Woo params like: page, per_page, search, parent, hide_empty, slug, include, exclude, order, orderby.
+ */
+export async function getCategoriesFromWooCommerce(queryParams = {}) {
+  try {
+    const page = Number(queryParams.page) > 0 ? Number(queryParams.page) : 1;
+    const per_page =
+      Number(queryParams.per_page) > 0 && Number(queryParams.per_page) <= 100
+        ? Number(queryParams.per_page)
+        : 50; // sensible default for categories
+
+    // Normalize boolean-like string for hide_empty if provided
+    let hide_empty = queryParams.hide_empty;
+    if (typeof hide_empty === 'string') {
+      hide_empty = hide_empty === 'true' || hide_empty === '1';
+    }
+
+    const params = {
+      ...queryParams,
+      page,
+      per_page,
+      ...(hide_empty !== undefined ? { hide_empty } : {}),
+    };
+
+    const res = await api.get('products/categories', params);
+
+    const total = Number(res.headers?.['x-wp-total'] ?? 0);
+    const totalPages = Number(res.headers?.['x-wp-totalpages'] ?? 0);
+
+    return {
+      items: res.data || [],
+      meta: {
+        page,
+        per_page,
+        total,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1,
+      },
+    };
+  } catch (error) {
+    console.error('WooCommerce API Error (categories):', error.response?.data || error.message);
+    throw error;
+  }
+}
+
+/**
+ * (Optional) Fetch a single category by ID.
+ */
+export async function getCategoryById(id) {
+  try {
+    const res = await api.get(`products/categories/${id}`);
+    return res.data;
+  } catch (error) {
+    console.error(`WooCommerce API Error (category ${id}):`, error.response?.data || error.message);
+    throw error;
+  }
+}
+
