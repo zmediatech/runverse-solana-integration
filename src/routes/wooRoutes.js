@@ -77,6 +77,7 @@ router.get('/products', async (req, res) => {
         discount,
         currency_symbol: '', // REST API doesn’t return symbol here
         image_url: product.images?.[0]?.src || null,
+        images: product.images?.map(img => img.src) || [],
         thumbnail: product.images?.[0]?.src || null, // REST has no 'thumbnail' field; reuse src
         rating: product.average_rating,
         review_count: product.rating_count,

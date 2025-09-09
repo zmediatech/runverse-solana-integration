@@ -46,7 +46,8 @@ export async function getAllProducts() {
     return response.data.map(product => ({
       productId: product.id,
       productName: product.name,
-      picture: product.images.length > 0 ? product.images[0].src : null
+      picture: product.images.length > 0 ? product.images[0].src : null,
+      gallery: product.images.map(img => img.src)
     }));
   } catch (error) {
     console.error("WooCommerce API Error:", error.response?.data || error.message);
