@@ -178,3 +178,50 @@ export async function getCategoryById(id) {
   }
 }
 
+
+// ...top of file already has: import axios from 'axios'; dotenv.config(); etc.
+
+// NEW: Fetch product reviews via WooCommerce Store API (no auth required)
+export async function getProductReviewsFromStore(product_id, page = 1, per_page = 10) {
+  try {
+    const base = (process.env.WORDPRESS_SITE_URL || '').replace(/\/$/, '');
+    if (!base) throw new Error('WORDPRESS_SITE_URL is not set');
+
+    const url = `${base}/wp-json/wc/store/v1/products/reviews`;
+
+    const res = await axios.get(url, {
+      params: { product_id, page, per_page },
+    });
+
+    const total = Number(res.headers?.['x-wp-total'] ?? 0);
+    const totalPages = Number(res.headers?.['x-wp-totalpages'] ?? 0);
+
+    const items = (res.data || []).map((r) => ({
+      id: r.id,
+      product_id: r.product_id ?? product_id,
+      name: r.name || r.reviewer || 'Anonymous',
+      rating: r.rating ?? 0,
+      verified: !!r.verified,
+      // Store API returns HTML in `review`
+      review_html: r.review || '',
+      // Prefer GMT if present, normalize to ISO with Z
+      date: r.date_created_gmt ? `${r.date_created_gmt}Z` : r.date_created || null,
+    }));
+
+    return {
+      items,
+      meta: {
+        page: Number(page),
+        per_page: Number(per_page),
+        total,
+        totalPages,
+        hasNext: Number(page) < totalPages,
+        hasPrev: Number(page) > 1,
+      },
+    };
+  } catch (error) {
+    console.error('WooCommerce Store API (reviews) Error:', error.response?.data || error.message);
+    throw error;
+  }
+}
+

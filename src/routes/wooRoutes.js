@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAllProducts, getAllVendors, getVendorById, getProductsFromWooCommerce, getCategoriesFromWooCommerce } from '../utils/woocommerce.js';   
+import { getAllProducts, getAllVendors, getVendorById, getProductsFromWooCommerce, getCategoriesFromWooCommerce, getProductReviewsFromStore } from '../utils/woocommerce.js';   
 
 
 
@@ -149,6 +149,29 @@ router.get('/categories', async (req, res) => {
   }
 });
 
+router.get('/reviews', async (req, res) => {
+  try {
+    const product_id = req.query.product_id;
+    const page = req.query.page ? Number(req.query.page) : 1;
+    const per_page = req.query.per_page ? Number(req.query.per_page) : 10;
+
+    if (!product_id) {
+      return res.status(400).json({ error: 'product_id is required' });
+    }
+
+    const { items, meta } = await getProductReviewsFromStore(product_id, page, per_page);
+
+    // Forward pagination hints & allow short caching
+    res.set('x-wp-total', String(meta.total || ''));
+    res.set('x-wp-totalpages', String(meta.totalPages || ''));
+    res.set('Cache-Control', 'public, max-age=60');
+
+    return res.json({ data: items, meta });
+  } catch (error) {
+    console.error('Failed to fetch reviews:', error.response?.data || error.message);
+    return res.status(500).json({ error: 'Failed to fetch reviews' });
+  }
+});
 
 
 export default router;

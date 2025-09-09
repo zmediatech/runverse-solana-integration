@@ -1904,11 +1904,51 @@ export async function disableUserProfile(req, res) {
 }
 
 // SEND TEST PUSH NOTIFICATION TO USER BY UID
-export async function sendTestNotification(req, res) {
-  const { uid, message, link } = req.body;
+// export async function sendTestNotification(req, res) {
+//   const { uid, message, link } = req.body;
 
-  if (!uid) {
-    return res.status(400).json({ error: 'User ID (uid) is required' });
+//   if (!uid) {
+//     return res.status(400).json({ error: 'User ID (uid) is required' });
+//   }
+
+//   if (!message) {
+//     return res.status(400).json({ error: 'Message is required' });
+//   }
+
+//   try {
+//     const db = admin.firestore();
+//     const userDoc = await db.collection('users').doc(uid).get();
+
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ error: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+//     const fcmToken = userData.fcmToken;
+
+//     if (!fcmToken) {
+//       return res.status(400).json({ error: 'FCM token not found for user' });
+//     }
+
+//     await sendPushNotification(
+//       fcmToken,
+//       'Runverse Test Notification 🚀',
+//       message,
+//       link
+//     );
+
+//     return res.status(200).json({ message: 'Test notification sent successfully' });
+//   } catch (error) {
+//     console.error('Error sending test notification:', error);
+//     return res.status(500).json({ error: 'Failed to send test notification' });
+//   }
+// }
+
+export async function sendTestNotification(req, res) {
+  const { fcmToken, message, link } = req.body;
+
+  if (!fcmToken) {
+    return res.status(400).json({ error: 'FCM token is required' });
   }
 
   if (!message) {
@@ -1916,20 +1956,6 @@ export async function sendTestNotification(req, res) {
   }
 
   try {
-    const db = admin.firestore();
-    const userDoc = await db.collection('users').doc(uid).get();
-
-    if (!userDoc.exists) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    const userData = userDoc.data();
-    const fcmToken = userData.fcmToken;
-
-    if (!fcmToken) {
-      return res.status(400).json({ error: 'FCM token not found for user' });
-    }
-
     await sendPushNotification(
       fcmToken,
       'Runverse Test Notification 🚀',
@@ -1937,12 +1963,15 @@ export async function sendTestNotification(req, res) {
       link
     );
 
-    return res.status(200).json({ message: 'Test notification sent successfully' });
+    return res
+      .status(200)
+      .json({ message: 'Test notification sent successfully' });
   } catch (error) {
     console.error('Error sending test notification:', error);
     return res.status(500).json({ error: 'Failed to send test notification' });
   }
 }
+
 
 // export async function sendTestNotificationToAll(req, res) {
 //   const { message } = req.body;
