@@ -644,11 +644,74 @@ router.post('/checkout', async (req, res) => {
 });
 
 // Create Stripe Payment Intent
+// router.post('/checkout/intent', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+
+//     // Fetch cart for totals - middleware will apply rewards automatically
+//     const cartRes = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, cartRes);
+
+//     const cart = cartRes.data;
+//     const amount = Number(cart?.totals?.total_price || 0);
+//     if (!Number.isFinite(amount) || amount <= 0) {
+//       return res.status(400).json({ error: 'Cart has no payable total' });
+//     }
+
+//     const { uid, wooCustomerId } = req.body;
+
+//     // Fetch or create Stripe customer
+//     let customerId;
+//     if (uid) {
+//       const userDoc = await admin.firestore().collection('users').doc(uid).get();
+//       if (userDoc.exists) {
+//         const userData = userDoc.data();
+//         if (userData.stripeCustomerId) {
+//           customerId = userData.stripeCustomerId;
+//         }
+//         if (!wooCustomerId && userData.wooCustomerId) {
+//           req.body.wooCustomerId = userData.wooCustomerId;
+//         }
+//       }
+//       if (!customerId) {
+//         const user = await admin.auth().getUser(uid);
+//         const customer = await stripe.customers.create({
+//           email: user.email,
+//           metadata: { firebaseUID: uid },
+//         });
+//         customerId = customer.id;
+//         await admin.firestore().collection('users').doc(uid).set(
+//           { stripeCustomerId: customerId },
+//           { merge: true }
+//         );
+//       }
+//     }
+
+//     console.log('[STRIPE INTENT] Creating payment intent for amount:', amount);
+
+//     const pi = await stripe.paymentIntents.create({
+//       amount,
+//       currency: cart.totals.currency_code.toLowerCase(),
+//       customer: customerId,
+//       automatic_payment_methods: { enabled: true },
+//       metadata: {
+//         firebaseUID: uid || '',
+//         wooCustomerId: wooCustomerId || '',
+//         cart_token: token,
+//       },
+//     });
+
+//     res.json({ clientSecret: pi.client_secret, id: pi.id });
+//   } catch (err) {
+//     console.error('Stripe intent error:', err);
+//     res.status(500).json({ error: 'Failed to create PaymentIntent' });
+//   }
+// });
 router.post('/checkout/intent', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
 
-    // Fetch cart for totals - middleware will apply rewards automatically
+    // Fetch cart for totals
     const cartRes = await store.get('/cart', tokenHeader(token));
     maybeRotateToken(req, res, cartRes);
 
@@ -686,8 +749,6 @@ router.post('/checkout/intent', async (req, res) => {
         );
       }
     }
-
-    console.log('[STRIPE INTENT] Creating payment intent for amount:', amount);
 
     const pi = await stripe.paymentIntents.create({
       amount,
