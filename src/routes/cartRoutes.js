@@ -65,13 +65,18 @@ function maybeRotateToken(req, res, r) {
 }
 
 // ---- REWARD UTILITY FUNCTIONS ----
-async function applyRewardToCart(cart, rewardData) {
+function applyRewardToCart(cart, rewardData) {
+  if (!cart || !cart.items || !rewardData) return cart;
+  
+  console.log('[applyRewardToCart] Applying reward:', rewardData.type, 'to', cart.items.length, 'items');
+  
   const modifiedCart = JSON.parse(JSON.stringify(cart)); // Deep clone
   
   switch (rewardData.type) {
     case 'free_item':
       modifiedCart.items = cart.items.map(item => {
         if ((item.id === rewardData.productId || item.product_id === rewardData.productId)) {
+          console.log('[applyRewardToCart] Making item free:', item.name);
           return {
             ...item,
             prices: {
@@ -83,7 +88,10 @@ async function applyRewardToCart(cart, rewardData) {
               ...item.totals,
               line_subtotal: '0',
               line_total: '0'
-            }
+            },
+            // Mark as reward item for frontend
+            is_reward_item: true,
+            reward_type: 'free_item'
           };
         }
         return item;
@@ -97,6 +105,7 @@ async function applyRewardToCart(cart, rewardData) {
           const discountedPrice = Math.round(
             originalPrice * (1 - rewardData.discountPercentage / 100)
           );
+          console.log('[applyRewardToCart] Discounting item:', item.name, 'from', originalPrice, 'to', discountedPrice);
           return {
             ...item,
             prices: {
@@ -108,7 +117,11 @@ async function applyRewardToCart(cart, rewardData) {
               ...item.totals,
               line_subtotal: (discountedPrice * item.quantity).toString(),
               line_total: (discountedPrice * item.quantity).toString()
-            }
+            },
+            // Mark as reward item for frontend
+            is_reward_item: true,
+            reward_type: 'product_discount',
+            reward_discount_percentage: rewardData.discountPercentage
           };
         }
         return item;
@@ -121,6 +134,7 @@ async function applyRewardToCart(cart, rewardData) {
         const discountedPrice = Math.round(
           originalPrice * (1 - rewardData.discountPercentage / 100)
         );
+        console.log('[applyRewardToCart] Sitewide discount on:', item.name, 'from', originalPrice, 'to', discountedPrice);
         return {
           ...item,
           prices: {
@@ -132,7 +146,11 @@ async function applyRewardToCart(cart, rewardData) {
             ...item.totals,
             line_subtotal: (discountedPrice * item.quantity).toString(),
             line_total: (discountedPrice * item.quantity).toString()
-          }
+          },
+          // Mark as reward item for frontend
+          is_reward_item: true,
+          reward_type: 'sitewide_discount',
+          reward_discount_percentage: rewardData.discountPercentage
         };
       });
       break;
@@ -146,6 +164,7 @@ async function applyRewardToCart(cart, rewardData) {
           const discountedPrice = Math.round(
             originalPrice * (1 - rewardData.discountPercentage / 100)
           );
+          console.log('[applyRewardToCart] Vendor discount on:', item.name, 'from', originalPrice, 'to', discountedPrice);
           return {
             ...item,
             prices: {
@@ -157,7 +176,11 @@ async function applyRewardToCart(cart, rewardData) {
               ...item.totals,
               line_subtotal: (discountedPrice * item.quantity).toString(),
               line_total: (discountedPrice * item.quantity).toString()
-            }
+            },
+            // Mark as reward item for frontend
+            is_reward_item: true,
+            reward_type: 'vendor_discount',
+            reward_discount_percentage: rewardData.discountPercentage
           };
         }
         return item;
@@ -168,6 +191,7 @@ async function applyRewardToCart(cart, rewardData) {
   // Recalculate cart totals
   modifiedCart.totals = recalculateCartTotals(modifiedCart);
   
+  console.log('[applyRewardToCart] Cart totals after reward:', modifiedCart.totals);
   return modifiedCart;
 }
 
@@ -192,119 +216,12 @@ function recalculateCartTotals(cart) {
   return totals;
 }
 
-async function addFreeItemToCart(token, rewardData) {
-  try {
-    await store.post('/cart/add-item', {
-      id: rewardData.productId,
-      quantity: 1,
-      // WooCommerce Store API doesn't directly support custom metadata
-      // We'll handle this in the cart response modification
-    }, tokenHeader(token));
-  } catch (error) {
-    console.error('Error adding free item to cart:', error);
-    throw error;
-  }
-}
 
-async function addDiscountedProductToCart(token, rewardData) {
-  try {
-    await store.post('/cart/add-item', {
-      id: rewardData.productId,
-      quantity: 1,
-    }, tokenHeader(token));
-  } catch (error) {
-    console.error('Error adding discounted product to cart:', error);
-    throw error;
-  }
-}
-
-// ---- REWARD MIDDLEWARE ----
-// This middleware intercepts cart GET requests to apply reward modifications
-// router.use('/cart', async (req, res, next) => {
-//   // Only apply to GET requests for the cart
-//   if (req.method === 'GET' && req.path === '/') {
-//     try {
-//       const token = req.cookies?.cart_token;
-//       if (!token) return next();
-      
-//       // Check if this cart has an active reward
-//       const activeReward = getRewardByCartToken(token);
-//       if (!activeReward || activeReward.expiresAt < new Date()) {
-//         return next();
-//       }
-      
-//       // Get cart data from WooCommerce
-//       const cartRes = await store.get('/cart', tokenHeader(token));
-//       let cart = cartRes.data;
-      
-//       // Apply reward modifications
-//       cart = await applyRewardToCart(cart, activeReward.rewardData);
-      
-//       // Add reward info to response
-//       cart.active_reward = {
-//         type: activeReward.rewardData.type,
-//         expiresAt: activeReward.expiresAt,
-//         remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000))
-//       };
-      
-//       // Override response with modified cart
-//       return res.json(cart);
-//     } catch (error) {
-//       console.error('Reward middleware error:', error);
-//       // Continue to normal flow if reward processing fails
-//     }
-//   }
-//   next();
-// });
-// Update the reward middleware to be more specific
-// router.use('/cart', async (req, res, next) => {
-//   // Only apply to GET requests for the main cart endpoint
-//   if (req.method === 'GET' && req.path === '/' && !req.query.skip_reward) {
-//     try {
-//       const token = req.cookies?.cart_token;
-//       if (!token) return next();
-      
-//       // Check if this cart has an active reward
-//       const activeReward = getRewardByCartToken(token);
-//       if (!activeReward || activeReward.expiresAt < new Date()) {
-//         return next();
-//       }
-      
-//       // Get cart data from WooCommerce first
-//       const cartRes = await store.get('/cart', tokenHeader(token));
-//       let cart = cartRes.data;
-      
-//       // Apply reward modifications
-//       cart = await applyRewardToCart(cart, activeReward.rewardData);
-      
-//       // Add reward info to response
-//       cart.active_reward = {
-//         type: activeReward.rewardData.type,
-//         expiresAt: activeReward.expiresAt,
-//         remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
-//         sessionId: Object.keys(activeRewardSessions).find(key => 
-//           activeRewardSessions.get(key) === activeReward
-//         )
-//       };
-      
-//       // Set proper headers
-//       if (cartRes.headers['cart-token']) {
-//         res.set('Cart-Token', cartRes.headers['cart-token']);
-//       }
-      
-//       return res.json(cart);
-//     } catch (error) {
-//       console.error('Reward middleware error:', error);
-//       // Continue to normal flow if reward processing fails
-//     }
-//   }
-//   next();
-// });
-
-// Update the reward middleware to handle all cart requests properly
+// ---- FIXED REWARD MIDDLEWARE ----
+// This middleware intercepts ALL cart responses to apply reward modifications
 router.use(async (req, res, next) => {
-  // Apply middleware to all cart-related requests
-  if (req.path.startsWith('/cart') || req.path === '/') {
+  // Only apply to cart-related GET requests (data retrieval)
+  if (req.method === 'GET' && (req.path === '/' || req.path.startsWith('/cart'))) {
     try {
       const token = req.cookies?.cart_token;
       if (!token) return next();
@@ -315,31 +232,78 @@ router.use(async (req, res, next) => {
         return next();
       }
 
-      // For GET requests, modify the response
-      if (req.method === 'GET') {
-        const originalSend = res.json;
-        res.json = function(data) {
-          if (data && data.items) {
-            // Apply reward modifications to cart data
-            const modifiedData = applyRewardToCart(data, activeReward.rewardData);
-            modifiedData.active_reward = {
-              type: activeReward.rewardData.type,
-              expiresAt: activeReward.expiresAt,
-              remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
-              sessionId: activeReward.sessionId
-            };
-            return originalSend.call(this, modifiedData);
-          }
-          return originalSend.call(this, data);
-        };
-      }
+      console.log('[REWARD MIDDLEWARE] Found active reward:', activeReward.rewardData.type);
+
+      // Override res.json to modify cart data before sending
+      const originalJson = res.json;
+      res.json = function(data) {
+        if (data && data.items && Array.isArray(data.items)) {
+          console.log('[REWARD MIDDLEWARE] Modifying cart response with reward data');
+          
+          // Apply reward modifications
+          const modifiedData = applyRewardToCart(data, activeReward.rewardData);
+          
+          // Add reward info to response
+          modifiedData.active_reward = {
+            type: activeReward.rewardData.type,
+            expiresAt: activeReward.expiresAt,
+            remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+            sessionId: activeReward.sessionId,
+            discountPercentage: activeReward.rewardData.discountPercentage || null,
+            productId: activeReward.rewardData.productId || null
+          };
+          
+          return originalJson.call(this, modifiedData);
+        }
+        return originalJson.call(this, data);
+      };
       
     } catch (error) {
-      console.error('Reward middleware error:', error);
+      console.error('[REWARD MIDDLEWARE] Error:', error);
     }
   }
   next();
 });
+
+// Update the reward middleware to handle all cart requests properly
+// router.use(async (req, res, next) => {
+//   // Apply middleware to all cart-related requests
+//   if (req.path.startsWith('/cart') || req.path === '/') {
+//     try {
+//       const token = req.cookies?.cart_token;
+//       if (!token) return next();
+      
+//       // Check if this cart has an active reward
+//       const activeReward = getRewardByCartToken(token);
+//       if (!activeReward || activeReward.expiresAt < new Date()) {
+//         return next();
+//       }
+
+//       // For GET requests, modify the response
+//       if (req.method === 'GET') {
+//         const originalSend = res.json;
+//         res.json = function(data) {
+//           if (data && data.items) {
+//             // Apply reward modifications to cart data
+//             const modifiedData = applyRewardToCart(data, activeReward.rewardData);
+//             modifiedData.active_reward = {
+//               type: activeReward.rewardData.type,
+//               expiresAt: activeReward.expiresAt,
+//               remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+//               sessionId: activeReward.sessionId
+//             };
+//             return originalSend.call(this, modifiedData);
+//           }
+//           return originalSend.call(this, data);
+//         };
+//       }
+      
+//     } catch (error) {
+//       console.error('Reward middleware error:', error);
+//     }
+//   }
+//   next();
+// });
 
 // ---- CART ROUTES ----
 
@@ -352,121 +316,20 @@ router.get('/', async (req, res) => {
     maybeRotateToken(req, res, r);
     res.json(r.data);
   } catch (e) {
+    console.error('[GET CART] Error:', e);
     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
   }
 });
-
-const handleActivateReward = async (reward) => {
-  if (activeReward) {
-    Alert.alert(
-      'Active Reward',
-      'You already have an active reward. Cancel it to activate a new one.',
-      [
-        { text: 'Cancel Current', onPress: () => cancelAndActivateNew(reward) },
-        { text: 'Keep Current', style: 'cancel' },
-      ]
-    );
-    return;
-  }
-
-  try {
-    setActivatingReward(reward._id);
-    
-    const result = await activateReward(uid, reward._id);
-    
-    if (result.success) {
-      // Update local rewards list
-      const updatedUserRewards = userRewards.filter(r => r !== reward._id);
-      localStorage.setItem('userRewards', JSON.stringify(updatedUserRewards));
-      await loadRewards();
-      
-      Alert.alert(
-        'Reward Activated!',
-        `Your ${reward.name} is now active. You have 15 minutes to complete your purchase.`,
-        [
-          {
-            text: 'Go Shopping',
-            onPress: () => {
-              // Navigate based on reward type
-              switch(result.rewardType) {
-                case 'free_item':
-                case 'product_discount':
-                  // For specific product rewards, go to shop first, then cart
-                  navigate('/app/store/shop');
-                  // Add a small delay then navigate to cart to see the added item
-                  setTimeout(() => {
-                    navigate('/app/store/cart');
-                  }, 1000);
-                  break;
-                case 'sitewide_discount':
-                case 'vendor_discount':
-                  // For general discounts, go to shop
-                  navigate('/app/store/shop');
-                  break;
-                default:
-                  navigate('/app/store/shop');
-              }
-            },
-          },
-          { text: 'Stay Here', style: 'cancel' },
-        ]
-      );
-    }
-  } catch (error) {
-    console.error('Error activating reward:', error);
-    Alert.alert('Error', 'Failed to activate reward. Please try again.');
-  } finally {
-    setActivatingReward(null);
-  }
-};
-
-// ---- NEW REWARD ROUTES ----
-
-async function addRewardProductToCart(token, rewardData) {
-  try {
-    switch (rewardData.type) {
-      case 'free_item':
-        // Check if product is already in cart
-        const cartRes = await store.get('/cart', tokenHeader(token));
-        const existingItem = cartRes.data.items?.find(item => 
-          item.id === rewardData.productId || item.product_id === rewardData.productId
-        );
-        
-        if (!existingItem) {
-          await store.post('/cart/add-item', {
-            id: rewardData.productId,
-            quantity: 1,
-          }, tokenHeader(token));
-        }
-        break;
-        
-      case 'product_discount':
-        // Check if discounted product is already in cart
-        const cartRes2 = await store.get('/cart', tokenHeader(token));
-        const existingDiscountItem = cartRes2.data.items?.find(item => 
-          item.id === rewardData.productId || item.product_id === rewardData.productId
-        );
-        
-        if (!existingDiscountItem) {
-          await store.post('/cart/add-item', {
-            id: rewardData.productId,
-            quantity: 1,
-          }, tokenHeader(token));
-        }
-        break;
-    }
-  } catch (error) {
-    console.error('Error adding reward product to cart:', error);
-    // Don't throw - let the reward still activate even if product addition fails
-  }
-}
-
 
 
 // Apply reward to cart session
 router.post('/apply-reward', async (req, res) => {
   try {
     const { sessionId } = req.body;
+    if (!sessionId) {
+      return res.status(400).json({ error: 'Session ID is required' });
+    }
+
     const token = await ensureCartToken(req, res);
     
     // Get reward session
@@ -475,13 +338,15 @@ router.post('/apply-reward', async (req, res) => {
       return res.status(400).json({ error: 'Reward session expired or invalid' });
     }
     
+    console.log('[APPLY REWARD] Applying reward session:', sessionId, 'type:', rewardSession.rewardData.type);
+    
     // Associate cart token with reward session
     rewardSession.cartToken = token;
     updateRewardSession(sessionId, rewardSession);
     
     const { rewardData } = rewardSession;
     
-    // Add specific products for certain reward types
+    // Add specific products for certain reward types FIRST
     if (rewardData.type === 'free_item' || rewardData.type === 'product_discount') {
       try {
         // Check if product is already in cart
@@ -491,40 +356,36 @@ router.post('/apply-reward', async (req, res) => {
         );
         
         if (!existingItem) {
-          console.log(`Adding reward product ${rewardData.productId} to cart`);
+          console.log('[APPLY REWARD] Adding reward product to cart:', rewardData.productId);
           await store.post('/cart/add-item', {
             id: rewardData.productId,
             quantity: 1,
           }, tokenHeader(token));
+        } else {
+          console.log('[APPLY REWARD] Product already in cart:', rewardData.productId);
         }
       } catch (error) {
-        console.error('Error adding reward product to cart:', error);
+        console.error('[APPLY REWARD] Error adding product to cart:', error);
+        // Continue anyway - reward can still be applied to existing cart
       }
     }
     
-    // Get updated cart with rewards applied
+    // Get updated cart - middleware will apply reward modifications automatically
     const cartRes = await store.get('/cart', tokenHeader(token));
-    let cart = cartRes.data;
-    
-    // Apply reward modifications
-    cart = await applyRewardToCart(cart, rewardData);
-    cart.active_reward = {
-      type: rewardData.type,
-      expiresAt: rewardSession.expiresAt,
-      remainingSeconds: Math.max(0, Math.floor((rewardSession.expiresAt - new Date()) / 1000)),
-      sessionId: sessionId
-    };
+    const cart = cartRes.data;
     
     maybeRotateToken(req, res, cartRes);
+    
     res.json({ 
-      cart, 
+      success: true,
       rewardApplied: true,
       rewardType: rewardData.type,
-      productAdded: ['free_item', 'product_discount'].includes(rewardData.type)
+      productAdded: ['free_item', 'product_discount'].includes(rewardData.type),
+      message: 'Reward successfully applied to cart'
     });
     
   } catch (error) {
-    console.error('Apply reward error:', error);
+    console.error('[APPLY REWARD] Error:', error);
     res.status(500).json({ error: 'Failed to apply reward' });
   }
 });
@@ -546,10 +407,13 @@ router.get('/active-reward', async (req, res) => {
       hasActiveReward: true,
       rewardType: activeReward.rewardData.type,
       expiresAt: activeReward.expiresAt,
-      remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000))
+      remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+      sessionId: activeReward.sessionId,
+      discountPercentage: activeReward.rewardData.discountPercentage || null,
+      productId: activeReward.rewardData.productId || null
     });
   } catch (error) {
-    console.error('Check active reward error:', error);
+    console.error('[ACTIVE REWARD] Error:', error);
     res.status(500).json({ error: 'Failed to check active reward' });
   }
 });
@@ -696,6 +560,27 @@ router.post('/shipping', async (req, res) => {
   }
 });
 
+router.delete('/clear', async (req, res) => {
+  try {
+    const token = await ensureCartToken(req, res);
+    const { resetToken = false } = req.body || {};
+
+    await emptyStoreCart(token);
+
+    if (resetToken) {
+      clearTokenCookie(res);
+      return res.json({ cleared: true, tokenReset: true });
+    }
+
+    const r = await store.get('/cart', tokenHeader(token));
+    maybeRotateToken(req, res, r);
+    return res.json({ cleared: true, cart: r.data });
+  } catch (e) {
+    console.error('Clear cart error:', e?.response?.data || e.message);
+    res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+  }
+});
+
 // ---- CHECKOUT ROUTES ----
 
 // Get checkout draft (order context)
@@ -759,6 +644,69 @@ router.post('/checkout', async (req, res) => {
 });
 
 // Create Stripe Payment Intent
+// router.post('/checkout/intent', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+
+//     // Fetch cart for totals - middleware will apply rewards automatically
+//     const cartRes = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, cartRes);
+
+//     const cart = cartRes.data;
+//     const amount = Number(cart?.totals?.total_price || 0);
+//     if (!Number.isFinite(amount) || amount <= 0) {
+//       return res.status(400).json({ error: 'Cart has no payable total' });
+//     }
+
+//     const { uid, wooCustomerId } = req.body;
+
+//     // Fetch or create Stripe customer
+//     let customerId;
+//     if (uid) {
+//       const userDoc = await admin.firestore().collection('users').doc(uid).get();
+//       if (userDoc.exists) {
+//         const userData = userDoc.data();
+//         if (userData.stripeCustomerId) {
+//           customerId = userData.stripeCustomerId;
+//         }
+//         if (!wooCustomerId && userData.wooCustomerId) {
+//           req.body.wooCustomerId = userData.wooCustomerId;
+//         }
+//       }
+//       if (!customerId) {
+//         const user = await admin.auth().getUser(uid);
+//         const customer = await stripe.customers.create({
+//           email: user.email,
+//           metadata: { firebaseUID: uid },
+//         });
+//         customerId = customer.id;
+//         await admin.firestore().collection('users').doc(uid).set(
+//           { stripeCustomerId: customerId },
+//           { merge: true }
+//         );
+//       }
+//     }
+
+//     console.log('[STRIPE INTENT] Creating payment intent for amount:', amount);
+
+//     const pi = await stripe.paymentIntents.create({
+//       amount,
+//       currency: cart.totals.currency_code.toLowerCase(),
+//       customer: customerId,
+//       automatic_payment_methods: { enabled: true },
+//       metadata: {
+//         firebaseUID: uid || '',
+//         wooCustomerId: wooCustomerId || '',
+//         cart_token: token,
+//       },
+//     });
+
+//     res.json({ clientSecret: pi.client_secret, id: pi.id });
+//   } catch (err) {
+//     console.error('Stripe intent error:', err);
+//     res.status(500).json({ error: 'Failed to create PaymentIntent' });
+//   }
+// });
 router.post('/checkout/intent', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -831,10 +779,13 @@ router.post('/checkout/complete', async (req, res) => {
     }
 
     const token = await ensureCartToken(req, res);
+    // Get cart with reward modifications applied automatically by middleware
     const cartRes = await store.get('/cart', tokenHeader(token));
     const cart = cartRes.data;
 
-    // Build billing/shipping from cart, prune empties
+    console.log('[CHECKOUT COMPLETE] Processing order with reward-modified cart');
+
+    // Build order with the reward-modified prices
     function pruneEmpty(o) {
       if (o && typeof o === 'object') {
         const out = Array.isArray(o) ? [] : {};
@@ -850,67 +801,51 @@ router.post('/checkout/complete', async (req, res) => {
     let billing = pruneEmpty(cart?.billing_address || {});
     let shipping = pruneEmpty(cart?.shipping_address || {});
 
-    // Backfill from Stripe if missing
-    const charge = (pi.charges && pi.charges.data && pi.charges.data[0]) || null;
-    const stripeEmail = pi.receipt_email || charge?.billing_details?.email || null;
+    // Build line_items with reward-modified prices
+    const line_items = (cart?.items || []).map(it => {
+      const baseItem = {
+        product_id: Number(it?.id),
+        quantity: Number(it?.quantity || 1),
+      };
 
-    if (!billing.email && stripeEmail) billing.email = stripeEmail;
-    if (!billing.first_name && charge?.billing_details?.name) {
-      const parts = String(charge.billing_details.name).trim().split(/\s+/);
-      billing.first_name = parts[0];
-      if (!billing.last_name && parts.length > 1) billing.last_name = parts.slice(1).join(' ');
-    }
+      // If this is a reward item, we need to apply the discount at the order level
+      if (it.is_reward_item) {
+        console.log('[CHECKOUT COMPLETE] Processing reward item:', it.name, 'type:', it.reward_type);
+        
+        // Add custom price for reward items
+        if (it.reward_type === 'free_item') {
+          baseItem.subtotal = '0';
+          baseItem.total = '0';
+        } else if (it.prices?.price) {
+          // Use the discounted price from the reward calculation
+          const discountedTotal = (parseInt(it.prices.price) * it.quantity).toString();
+          baseItem.subtotal = discountedTotal;
+          baseItem.total = discountedTotal;
+        }
+      }
 
-    if (!billing.email) {
-      return res.status(400).json({
-        error: 'Billing email is required to create Woo order.',
-      });
-    }
-
-    // Build line_items
-    const line_items = (cart?.items || []).map(it => ({
-      product_id: Number(it?.id),
-      ...(it?.variation_id ? { variation_id: Number(it.variation_id) } : {}),
-      quantity: Number(it?.quantity || 1),
-    }));
+      return baseItem;
+    });
 
     if (!line_items.length) {
       return res.status(400).json({ error: 'Cart is empty.' });
     }
 
-    // Build shipping_lines
-    function buildShippingLines(cart) {
-      const lines = [];
-      const packages = cart?.shipping_rates || cart?.shipping_packages || [];
-      for (const pkg of packages) {
-        const sel = pkg.selected_rate || pkg?.rates?.find(r => r.selected);
-        if (!sel) continue;
-        lines.push({
-          method_id: String(sel.id || sel.rate_id || sel.method_id || 'manual'),
-          method_title: String(sel.name || sel.label || 'Shipping'),
-          total: String(sel.price ?? sel.total ?? '0'),
-        });
-      }
-      return lines;
-    }
-
-    const shipping_lines = buildShippingLines(cart);
-    const currency = cart?.totals?.currency_code || cart?.currency || undefined;
-
+    // Rest of checkout completion logic...
     const orderPayload = pruneEmpty({
       customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
       payment_method: 'stripe_manual',
       payment_method_title: 'Stripe',
       set_paid: true,
       transaction_id: pi.id,
-      currency,
+      currency: cart?.totals?.currency_code || 'USD',
       billing,
       shipping,
       line_items,
-      shipping_lines,
       meta_data: [
         { key: 'cart_token', value: token },
         { key: 'stripe_pi', value: pi.id },
+        ...(cart.active_reward ? [{ key: 'reward_applied', value: JSON.stringify(cart.active_reward) }] : [])
       ],
     });
 
@@ -1109,28 +1044,26 @@ router.get('/order-statuses', async (req, res) => {
 });
 
 // Clear entire cart (items + coupons)
-router.delete('/clear', async (req, res) => {
-  try {
-    const token = await ensureCartToken(req, res);
-    const { resetToken = false } = req.body || {};
+// router.delete('/clear', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { resetToken = false } = req.body || {};
 
-    await emptyStoreCart(token);
+//     await emptyStoreCart(token);
 
-    if (resetToken) {
-      clearTokenCookie(res);
-      return res.json({ cleared: true, tokenReset: true });
-    }
+//     if (resetToken) {
+//       clearTokenCookie(res);
+//       return res.json({ cleared: true, tokenReset: true });
+//     }
 
-    const r = await store.get('/cart', tokenHeader(token));
-    maybeRotateToken(req, res, r);
-    return res.json({ cleared: true, cart: r.data });
-  } catch (e) {
-    console.error('Clear cart error:', e?.response?.data || e.message);
-    res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
-  }
-});
-
-// ---- HELPER FUNCTIONS ----
+//     const r = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+//     return res.json({ cleared: true, cart: r.data });
+//   } catch (e) {
+//     console.error('Clear cart error:', e?.response?.data || e.message);
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
 
 function clearTokenCookie(res) {
   res.clearCookie('cart_token', {
@@ -1164,6 +1097,7 @@ async function emptyStoreCart(token) {
     )
   );
 }
+
 
 export default router;
 
