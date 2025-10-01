@@ -592,50 +592,236 @@ export async function loginUser(req, res) {
 }
 
 // OAUTH LOGIN
+// export const oauthLogin = async (req, res) => {
+//   const { idToken, provider } = req.body;
+
+//   if (!idToken || !provider) {
+//     return res.status(400).json({ error: "ID Token and provider are required" });
+//   }
+
+//   try {
+//     // Pick correct token key for Firebase
+//     const tokenKey =
+//       provider === "facebook.com" ? "access_token" : "id_token";
+
+//     // Exchange third-party token for Firebase credentials
+//     const response = await axios.post(
+//       `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${process.env.FB_API_KEY}`,
+//       {
+//         postBody: `${tokenKey}=${idToken}&providerId=${provider}`,
+//         requestUri: req.get("origin") || "http://localhost",
+//         returnSecureToken: true,
+//         returnIdpCredential: true,
+//       }
+//     );
+
+//     const {
+//       idToken: firebaseToken,
+//       refreshToken,
+//       localId,
+//       email,
+//       displayName,
+//       photoUrl,
+//     } = response.data;
+
+//     const db = admin.firestore();
+//     const userRef = db.collection("users").doc(localId);
+//     const userDoc = await userRef.get();
+
+//     let wooCustomerId;
+
+//     if (!userDoc.exists) {
+//       // New user — create WooCommerce customer
+//       const [firstName, ...lastParts] = (displayName || "").trim().split(" ");
+//       const lastName = lastParts.length ? lastParts.join(" ") : "";
+
+//       try {
+//         wooCustomerId = await createWooCommerceCustomer(
+//           email,
+//           firstName,
+//           lastName,
+//           email.split("@")[0]
+//         );
+//       } catch (wooError) {
+//         console.error("WooCommerce customer creation failed:", wooError);
+//       }
+
+//       const userData = {
+//         email,
+//         name: displayName,
+//         picture: photoUrl,
+//         status: "inactive",
+//         paid: false,
+//         wooCustomerId,
+//         createdAt: admin.firestore.FieldValue.serverTimestamp(),
+//       };
+
+//       try {
+//         const result = await allocateTokensToUser(
+//           localId,
+//           "login",
+//           "Login reward",
+//           {}
+//         );
+//         console.log(result.message);
+//       } catch (tokenError) {
+//         console.error("Token allocation failed:", tokenError);
+//       }
+
+//       await userRef.set(userData);
+
+//       // Send FCM push if token exists
+//       const userRecord = await admin.auth().getUser(localId);
+//       const fcmToken = userRecord.customClaims?.fcmToken;
+//       if (fcmToken) {
+//         await sendPushNotification(
+//           fcmToken,
+//           "Welcome to Runverse!",
+//           "Your account has been created successfully. A store account has also been created for you."
+//         );
+//       }
+
+//       // Send Email Notification
+//       const mailOptions = {
+//         from: process.env.EMAIL_USER,
+//         to: email,
+//         subject: "Welcome to Runverse",
+//         html: `
+//           <div style="font-family: Arial, sans-serif; color: #333;">
+//             <h2>Welcome to Runverse!</h2>
+//             <p>Thank you for registering at Runverse. We are excited to have you on board.</p>
+//             <p>As part of your registration, a store account has also been created for you. You can explore exclusive products and offers anytime from the app.</p>
+//             <br>
+//             <p>Best regards,<br><strong>The Runverse Team</strong></p>
+//           </div>
+//         `,
+//       };
+//       await transporter.sendMail(mailOptions);
+//     } else {
+//       // Existing user — ensure WooCommerce ID
+//       const userData = userDoc.data();
+//       wooCustomerId = userData.wooCustomerId;
+
+//       if (!wooCustomerId) {
+//         const [firstName, ...lastParts] = (
+//           displayName || userData.name || ""
+//         )
+//           .trim()
+//           .split(" ");
+//         const lastName = lastParts.length ? lastParts.join(" ") : "";
+
+//         try {
+//           wooCustomerId = await createWooCommerceCustomer(
+//             email,
+//             firstName,
+//             lastName,
+//             email.split("@")[0]
+//           );
+//           await userRef.update({ wooCustomerId });
+//         } catch (wooError) {
+//           console.error("WooCommerce customer creation failed:", wooError);
+//         }
+//       }
+//     }
+
+//     return res.status(200).json({
+//       message: "OAuth login successful",
+//       uid: localId,
+//       idToken: firebaseToken,
+//       refreshToken,
+//       wooCustomerId,
+//     });
+//   } catch (err) {
+//     console.error("OAuth login error:", err.response?.data || err.message);
+//     return res.status(401).json({
+//       error: err.response?.data?.error?.message || "OAuth login failed",
+//     });
+//   }
+// };
+
 export const oauthLogin = async (req, res) => {
   const { idToken, provider } = req.body;
 
   if (!idToken || !provider) {
-    return res.status(400).json({ error: 'ID Token and provider are required' });
+    return res.status(400).json({ error: "ID Token and provider are required" });
   }
 
   try {
-    // Exchange third-party token for Firebase credentials
-    const response = await axios.post(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${process.env.FB_API_KEY}`,
-      {
-        postBody: `id_token=${idToken}&providerId=${provider}`,
-        requestUri: req.get('origin') || 'http://localhost',
-        returnSecureToken: true,
-        returnIdpCredential: true,
-      }
-    );
+    // Pick correct token key for Firebase
+    const tokenKey = provider === "facebook.com" ? "access_token" : "id_token";
 
-    const { idToken: firebaseToken, refreshToken, localId, email, displayName, photoUrl } = response.data;
+    let response;
+    let userData = {};
+
+    if (provider === "apple.com") {
+      // Apple Sign-In handling
+      const decodedToken = jwt.decode(idToken, { complete: true });
+
+      if (!decodedToken) {
+        return res.status(401).json({ error: "Invalid Apple idToken" });
+      }
+
+      // Extract user information from the Apple idToken
+      userData = {
+        id: decodedToken.payload.sub, // Apple user ID
+        email: decodedToken.payload.email, // Email (if available)
+        name: decodedToken.payload.name || '', // Full name (if available)
+      };
+      
+      // Apple may not provide a picture URL, set a default or leave empty
+      userData.picture = ''; 
+
+      response = { data: { idToken: idToken, localId: userData.id, email: userData.email, displayName: userData.name, photoUrl: userData.picture } };
+
+    } else {
+      // For Google and Facebook login, we keep the previous flow
+      response = await axios.post(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${process.env.FB_API_KEY}`,
+        {
+          postBody: `${tokenKey}=${idToken}&providerId=${provider}`,
+          requestUri: req.get("origin") || "http://localhost",
+          returnSecureToken: true,
+          returnIdpCredential: true,
+        }
+      );
+    }
+
+    const {
+      idToken: firebaseToken,
+      refreshToken,
+      localId,
+      email,
+      displayName,
+      photoUrl,
+    } = response.data;
 
     const db = admin.firestore();
-    const userRef = db.collection('users').doc(localId);
+    const userRef = db.collection("users").doc(localId);
     const userDoc = await userRef.get();
 
     let wooCustomerId;
 
     if (!userDoc.exists) {
       // New user — create WooCommerce customer
-      const [firstName, ...lastParts] = (displayName || '').trim().split(' ');
-      const lastName = lastParts.length ? lastParts.join(' ') : '';
+      const [firstName, ...lastParts] = (displayName || "").trim().split(" ");
+      const lastName = lastParts.length ? lastParts.join(" ") : "";
 
       try {
-        wooCustomerId = await createWooCommerceCustomer(email, firstName, lastName, email.split('@')[0]);
+        wooCustomerId = await createWooCommerceCustomer(
+          email,
+          firstName,
+          lastName,
+          email.split("@")[0]
+        );
       } catch (wooError) {
-        console.error('WooCommerce customer creation failed:', wooError);
-        // Optionally handle error or continue without wooCustomerId
+        console.error("WooCommerce customer creation failed:", wooError);
       }
 
       const userData = {
         email,
         name: displayName,
         picture: photoUrl,
-        status: 'inactive',
+        status: "inactive",
         paid: false,
         wooCustomerId,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -643,83 +829,87 @@ export const oauthLogin = async (req, res) => {
 
       try {
         const result = await allocateTokensToUser(
-          localId,         // User's UID
-          'login',         // Category
-          'Login reward',  // Reason
-          {}               // Metadata (empty for login)
+          localId,
+          "login",
+          "Login reward",
+          {}
         );
         console.log(result.message);
       } catch (tokenError) {
-        console.error('Token allocation failed:', tokenError);
-        // Optionally handle error or continue
+        console.error("Token allocation failed:", tokenError);
       }
 
       await userRef.set(userData);
 
-      const fcmToken = userRecord.fcmToken; // You should store this token during the registration process
-    if (fcmToken) {
-      await sendPushNotification(fcmToken, 'Welcome to Runverse!', 'Your account has been created successfully. As part of your registration, a store account has also been created for you. You can visit and access the Runverse store anytime directly from the app to explore exclusive products and offers.');
-    }
+      // Send FCM push if token exists
+      const userRecord = await admin.auth().getUser(localId);
+      const fcmToken = userRecord.customClaims?.fcmToken;
+      if (fcmToken) {
+        await sendPushNotification(
+          fcmToken,
+          "Welcome to Runverse!",
+          "Your account has been created successfully. A store account has also been created for you."
+        );
+      }
 
-    // Send Email Notification for Registration
-    const mailOptions = {
-      from: process.env.EMAIL_USER,
-      to: email,
-      subject: 'Welcome to Runverse',
-      html: `
-      <div style="font-family: Arial, sans-serif; color: #333;">
-        <h2>Welcome to Runverse!</h2>
-        <p>Thank you for registering at Runverse. We are excited to have you on board.</p>
-        <p>
-        As part of your registration, a store account has also been created for you. 
-        You can visit and access the Runverse store anytime directly from the app to explore exclusive products and offers.
-        </p>
-        <p>
-        If you have any questions or need assistance, feel free to reply to this email.
-        </p>
-        <br>
-        <p>Best regards,<br><strong>The Runverse Team</strong></p>
-      </div>
-      `,
-    };
-
-    await transporter.sendMail(mailOptions);
+      // Send Email Notification
+      const mailOptions = {
+        from: process.env.EMAIL_USER,
+        to: email,
+        subject: "Welcome to Runverse",
+        html: `
+          <div style="font-family: Arial, sans-serif; color: #333;">
+            <h2>Welcome to Runverse!</h2>
+            <p>Thank you for registering at Runverse. We are excited to have you on board.</p>
+            <p>As part of your registration, a store account has also been created for you. You can explore exclusive products and offers anytime from the app.</p>
+            <br>
+            <p>Best regards,<br><strong>The Runverse Team</strong></p>
+          </div>
+        `,
+      };
+      await transporter.sendMail(mailOptions);
     } else {
-      // Existing user — check if WooCommerce ID exists
+      // Existing user — ensure WooCommerce ID
       const userData = userDoc.data();
       wooCustomerId = userData.wooCustomerId;
 
       if (!wooCustomerId) {
-        // Create WooCommerce customer if not exists
-        const [firstName, ...lastParts] = (displayName || userData.name || '').trim().split(' ');
-        const lastName = lastParts.length ? lastParts.join(' ') : '';
+        const [firstName, ...lastParts] = (
+          displayName || userData.name || ""
+        )
+          .trim()
+          .split(" ");
+        const lastName = lastParts.length ? lastParts.join(" ") : "";
 
         try {
-          wooCustomerId = await createWooCommerceCustomer(email, firstName, lastName, email.split('@')[0]);
+          wooCustomerId = await createWooCommerceCustomer(
+            email,
+            firstName,
+            lastName,
+            email.split("@")[0]
+          );
           await userRef.update({ wooCustomerId });
         } catch (wooError) {
-          console.error('WooCommerce customer creation failed:', wooError);
-          // Optionally handle error here
+          console.error("WooCommerce customer creation failed:", wooError);
         }
-
       }
     }
-    
 
     return res.status(200).json({
-      message: 'OAuth login successful',
+      message: "OAuth login successful",
       uid: localId,
       idToken: firebaseToken,
       refreshToken,
       wooCustomerId,
     });
   } catch (err) {
-    console.error('OAuth login error:', err.response?.data || err.message);
+    console.error("OAuth login error:", err.response?.data || err.message);
     return res.status(401).json({
-      error: err.response?.data?.error?.message || 'OAuth login failed',
+      error: err.response?.data?.error?.message || "OAuth login failed",
     });
   }
 };
+
 
 // LOGOUT USER
 export async function logoutUser(req, res) {
