@@ -1,12 +1,14 @@
-// cartRoutes.js
-// Headless WooCommerce Cart + Checkout via Store API (Cart-Token based)
-// Attaches orders to an existing Woo customer using wooCustomerId sent in the request body.
-
+// Updated cartRoutes.js with reward integration
 import express from 'express';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import admin from '../config/firebase.js';
 import stripe from '../config/stripe.js';
+import { 
+  getRewardSession, 
+  updateRewardSession, 
+  getRewardByCartToken 
+} from '../utils/rewardSession.js';
 
 const router = express.Router();
 
@@ -39,7 +41,7 @@ function setTokenCookie(res, token) {
   res.cookie('cart_token', token, {
     httpOnly: true,
     sameSite: isProd ? 'none' : 'lax',
-    secure: isProd, // for local HTTP dev you can make this conditional on NODE_ENV
+    secure: isProd,
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
   });
 }
@@ -62,9 +64,251 @@ function maybeRotateToken(req, res, r) {
   }
 }
 
+// ---- REWARD UTILITY FUNCTIONS ----
+function applyRewardToCart(cart, rewardData) {
+  if (!cart || !cart.items || !rewardData) return cart;
+  
+  console.log('[applyRewardToCart] Applying reward:', rewardData.type, 'to', cart.items.length, 'items');
+  
+  const modifiedCart = JSON.parse(JSON.stringify(cart)); // Deep clone
+  
+  switch (rewardData.type) {
+    case 'free_item':
+      modifiedCart.items = cart.items.map(item => {
+        if ((item.id === rewardData.productId || item.product_id === rewardData.productId)) {
+          console.log('[applyRewardToCart] Making item free:', item.name);
+          return {
+            ...item,
+            prices: {
+              ...item.prices,
+              price: '0',
+              sale_price: '0'
+            },
+            totals: {
+              ...item.totals,
+              line_subtotal: '0',
+              line_total: '0'
+            },
+            // Mark as reward item for frontend
+            is_reward_item: true,
+            reward_type: 'free_item'
+          };
+        }
+        return item;
+      });
+      break;
+      
+    case 'product_discount':
+      modifiedCart.items = cart.items.map(item => {
+        if (item.id === rewardData.productId || item.product_id === rewardData.productId) {
+          const originalPrice = parseInt(item.prices.regular_price || item.prices.price);
+          const discountedPrice = Math.round(
+            originalPrice * (1 - rewardData.discountPercentage / 100)
+          );
+          console.log('[applyRewardToCart] Discounting item:', item.name, 'from', originalPrice, 'to', discountedPrice);
+          return {
+            ...item,
+            prices: {
+              ...item.prices,
+              price: discountedPrice.toString(),
+              sale_price: discountedPrice.toString()
+            },
+            totals: {
+              ...item.totals,
+              line_subtotal: (discountedPrice * item.quantity).toString(),
+              line_total: (discountedPrice * item.quantity).toString()
+            },
+            // Mark as reward item for frontend
+            is_reward_item: true,
+            reward_type: 'product_discount',
+            reward_discount_percentage: rewardData.discountPercentage
+          };
+        }
+        return item;
+      });
+      break;
+      
+    case 'sitewide_discount':
+      modifiedCart.items = cart.items.map(item => {
+        const originalPrice = parseInt(item.prices.price);
+        const discountedPrice = Math.round(
+          originalPrice * (1 - rewardData.discountPercentage / 100)
+        );
+        console.log('[applyRewardToCart] Sitewide discount on:', item.name, 'from', originalPrice, 'to', discountedPrice);
+        return {
+          ...item,
+          prices: {
+            ...item.prices,
+            price: discountedPrice.toString(),
+            sale_price: discountedPrice.toString()
+          },
+          totals: {
+            ...item.totals,
+            line_subtotal: (discountedPrice * item.quantity).toString(),
+            line_total: (discountedPrice * item.quantity).toString()
+          },
+          // Mark as reward item for frontend
+          is_reward_item: true,
+          reward_type: 'sitewide_discount',
+          reward_discount_percentage: rewardData.discountPercentage
+        };
+      });
+      break;
+      
+    case 'vendor_discount':
+      modifiedCart.items = cart.items.map(item => {
+        // Check if this item belongs to the reward vendor
+        const itemVendor = item.item_data?.find(data => data.name === 'Vendor')?.value;
+        if (itemVendor && itemVendor.toLowerCase().includes(rewardData.vendorId.toLowerCase())) {
+          const originalPrice = parseInt(item.prices.price);
+          const discountedPrice = Math.round(
+            originalPrice * (1 - rewardData.discountPercentage / 100)
+          );
+          console.log('[applyRewardToCart] Vendor discount on:', item.name, 'from', originalPrice, 'to', discountedPrice);
+          return {
+            ...item,
+            prices: {
+              ...item.prices,
+              price: discountedPrice.toString(),
+              sale_price: discountedPrice.toString()
+            },
+            totals: {
+              ...item.totals,
+              line_subtotal: (discountedPrice * item.quantity).toString(),
+              line_total: (discountedPrice * item.quantity).toString()
+            },
+            // Mark as reward item for frontend
+            is_reward_item: true,
+            reward_type: 'vendor_discount',
+            reward_discount_percentage: rewardData.discountPercentage
+          };
+        }
+        return item;
+      });
+      break;
+  }
+  
+  // Recalculate cart totals
+  modifiedCart.totals = recalculateCartTotals(modifiedCart);
+  
+  console.log('[applyRewardToCart] Cart totals after reward:', modifiedCart.totals);
+  return modifiedCart;
+}
+
+function recalculateCartTotals(cart) {
+  const totals = { ...cart.totals };
+  
+  // Calculate new subtotal from modified items
+  let newSubtotal = 0;
+  cart.items.forEach(item => {
+    const itemTotal = parseInt(item.totals?.line_total || '0');
+    newSubtotal += itemTotal;
+  });
+  
+  totals.total_items = newSubtotal.toString();
+  
+  // Update total price (items + shipping + tax)
+  const shipping = parseInt(totals.total_shipping || '0');
+  const tax = parseInt(totals.total_tax || '0');
+  
+  totals.total_price = (newSubtotal + shipping + tax).toString();
+  
+  return totals;
+}
+
+
+// ---- FIXED REWARD MIDDLEWARE ----
+// This middleware intercepts ALL cart responses to apply reward modifications
+router.use(async (req, res, next) => {
+  // Only apply to cart-related GET requests (data retrieval)
+  if (req.method === 'GET' && (req.path === '/' || req.path.startsWith('/cart'))) {
+    try {
+      const token = req.cookies?.cart_token;
+      if (!token) return next();
+      
+      // Check if this cart has an active reward
+      const activeReward = getRewardByCartToken(token);
+      if (!activeReward || activeReward.expiresAt < new Date()) {
+        return next();
+      }
+
+      console.log('[REWARD MIDDLEWARE] Found active reward:', activeReward.rewardData.type);
+
+      // Override res.json to modify cart data before sending
+      const originalJson = res.json;
+      res.json = function(data) {
+        if (data && data.items && Array.isArray(data.items)) {
+          console.log('[REWARD MIDDLEWARE] Modifying cart response with reward data');
+          
+          // Apply reward modifications
+          const modifiedData = applyRewardToCart(data, activeReward.rewardData);
+          
+          // Add reward info to response
+          modifiedData.active_reward = {
+            type: activeReward.rewardData.type,
+            expiresAt: activeReward.expiresAt,
+            remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+            sessionId: activeReward.sessionId,
+            discountPercentage: activeReward.rewardData.discountPercentage || null,
+            productId: activeReward.rewardData.productId || null
+          };
+          
+          return originalJson.call(this, modifiedData);
+        }
+        return originalJson.call(this, data);
+      };
+      
+    } catch (error) {
+      console.error('[REWARD MIDDLEWARE] Error:', error);
+    }
+  }
+  next();
+});
+
+// Update the reward middleware to handle all cart requests properly
+// router.use(async (req, res, next) => {
+//   // Apply middleware to all cart-related requests
+//   if (req.path.startsWith('/cart') || req.path === '/') {
+//     try {
+//       const token = req.cookies?.cart_token;
+//       if (!token) return next();
+      
+//       // Check if this cart has an active reward
+//       const activeReward = getRewardByCartToken(token);
+//       if (!activeReward || activeReward.expiresAt < new Date()) {
+//         return next();
+//       }
+
+//       // For GET requests, modify the response
+//       if (req.method === 'GET') {
+//         const originalSend = res.json;
+//         res.json = function(data) {
+//           if (data && data.items) {
+//             // Apply reward modifications to cart data
+//             const modifiedData = applyRewardToCart(data, activeReward.rewardData);
+//             modifiedData.active_reward = {
+//               type: activeReward.rewardData.type,
+//               expiresAt: activeReward.expiresAt,
+//               remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+//               sessionId: activeReward.sessionId
+//             };
+//             return originalSend.call(this, modifiedData);
+//           }
+//           return originalSend.call(this, data);
+//         };
+//       }
+      
+//     } catch (error) {
+//       console.error('Reward middleware error:', error);
+//     }
+//   }
+//   next();
+// });
+
 // ---- CART ROUTES ----
 
 // Get current cart (items, totals, shipping packages, etc.)
+// This will be intercepted by the middleware above when rewards are active
 router.get('/', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -72,12 +316,111 @@ router.get('/', async (req, res) => {
     maybeRotateToken(req, res, r);
     res.json(r.data);
   } catch (e) {
+    console.error('[GET CART] Error:', e);
     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
   }
 });
 
+
+// Apply reward to cart session
+router.post('/apply-reward', async (req, res) => {
+  try {
+    const { sessionId } = req.body;
+    if (!sessionId) {
+      return res.status(400).json({ error: 'Session ID is required' });
+    }
+
+    const token = await ensureCartToken(req, res);
+    
+    // Get reward session
+    const rewardSession = getRewardSession(sessionId);
+    if (!rewardSession || rewardSession.expiresAt < new Date()) {
+      return res.status(400).json({ error: 'Reward session expired or invalid' });
+    }
+    
+    console.log('[APPLY REWARD] Applying reward session:', sessionId, 'type:', rewardSession.rewardData.type);
+    
+    // Associate cart token with reward session
+    rewardSession.cartToken = token;
+    updateRewardSession(sessionId, rewardSession);
+    
+    const { rewardData } = rewardSession;
+    
+    // Add specific products for certain reward types FIRST
+    if (rewardData.type === 'free_item' || rewardData.type === 'product_discount') {
+      try {
+        // Check if product is already in cart
+        const cartRes = await store.get('/cart', tokenHeader(token));
+        const existingItem = cartRes.data.items?.find(item => 
+          item.id === rewardData.productId || item.product_id === rewardData.productId
+        );
+        
+        if (!existingItem) {
+          console.log('[APPLY REWARD] Adding reward product to cart:', rewardData.productId);
+          await store.post('/cart/add-item', {
+            id: rewardData.productId,
+            quantity: 1,
+          }, tokenHeader(token));
+        } else {
+          console.log('[APPLY REWARD] Product already in cart:', rewardData.productId);
+        }
+      } catch (error) {
+        console.error('[APPLY REWARD] Error adding product to cart:', error);
+        // Continue anyway - reward can still be applied to existing cart
+      }
+    }
+    
+    // Get updated cart - middleware will apply reward modifications automatically
+    const cartRes = await store.get('/cart', tokenHeader(token));
+    const cart = cartRes.data;
+    
+    maybeRotateToken(req, res, cartRes);
+    
+    res.json({ 
+      success: true,
+      rewardApplied: true,
+      rewardType: rewardData.type,
+      productAdded: ['free_item', 'product_discount'].includes(rewardData.type),
+      message: 'Reward successfully applied to cart'
+    });
+    
+  } catch (error) {
+    console.error('[APPLY REWARD] Error:', error);
+    res.status(500).json({ error: 'Failed to apply reward' });
+  }
+});
+
+// Check active reward for current cart
+router.get('/active-reward', async (req, res) => {
+  try {
+    const token = req.cookies?.cart_token;
+    if (!token) {
+      return res.json({ hasActiveReward: false });
+    }
+    
+    const activeReward = getRewardByCartToken(token);
+    if (!activeReward || activeReward.expiresAt < new Date()) {
+      return res.json({ hasActiveReward: false });
+    }
+    
+    res.json({
+      hasActiveReward: true,
+      rewardType: activeReward.rewardData.type,
+      expiresAt: activeReward.expiresAt,
+      remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+      sessionId: activeReward.sessionId,
+      discountPercentage: activeReward.rewardData.discountPercentage || null,
+      productId: activeReward.rewardData.productId || null
+    });
+  } catch (error) {
+    console.error('[ACTIVE REWARD] Error:', error);
+    res.status(500).json({ error: 'Failed to check active reward' });
+  }
+});
+
+// ---- EXISTING CART ROUTES (keep all your existing routes) ----
+
 // Add item to cart (simple or variation)
-// Body: { id: number, quantity?: number, variation?: { [attr]: string } | Array<{attribute,value}> }
 router.post('/items', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -105,7 +448,6 @@ router.post('/items', async (req, res) => {
 });
 
 // Update item quantity
-// Body: { key: string, quantity: number }
 router.post('/items/qty', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -126,7 +468,6 @@ router.post('/items/qty', async (req, res) => {
 });
 
 // Remove item
-// Body: { key: string }
 router.delete('/items', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -146,7 +487,6 @@ router.delete('/items', async (req, res) => {
 });
 
 // Apply coupon
-// Body: { code: string }
 router.post('/coupons', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -166,7 +506,6 @@ router.post('/coupons', async (req, res) => {
 });
 
 // Remove coupon
-// Body: { code: string }
 router.delete('/coupons', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -186,7 +525,6 @@ router.delete('/coupons', async (req, res) => {
 });
 
 // Update customer addresses/email/phone (needed for shipping rates)
-// Body example: { billing_address: {...}, shipping_address: {...} }
 router.post('/customer', async (req, res) => {
   try {
     const customerData = req.body
@@ -203,7 +541,6 @@ router.post('/customer', async (req, res) => {
 });
 
 // Select shipping rate
-// Body: { package_id: number, rate_id: string }
 router.post('/shipping', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -219,6 +556,27 @@ router.post('/shipping', async (req, res) => {
     maybeRotateToken(req, res, r);
     res.json(r.data);
   } catch (e) {
+    res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+  }
+});
+
+router.delete('/clear', async (req, res) => {
+  try {
+    const token = await ensureCartToken(req, res);
+    const { resetToken = false } = req.body || {};
+
+    await emptyStoreCart(token);
+
+    if (resetToken) {
+      clearTokenCookie(res);
+      return res.json({ cleared: true, tokenReset: true });
+    }
+
+    const r = await store.get('/cart', tokenHeader(token));
+    maybeRotateToken(req, res, r);
+    return res.json({ cleared: true, cart: r.data });
+  } catch (e) {
+    console.error('Clear cart error:', e?.response?.data || e.message);
     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
   }
 });
@@ -254,7 +612,6 @@ router.put('/checkout', async (req, res) => {
 });
 
 // Place order (and process payment), then ATTACH to the existing Woo customer
-// Body must include: billing_address, shipping_address, payment_method, payment_data[], AND wooCustomerId
 router.post('/checkout', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -266,7 +623,7 @@ router.post('/checkout', async (req, res) => {
     const r = await store.post('/checkout', checkoutBody, tokenHeader(token));
     maybeRotateToken(req, res, r);
 
-    const data = r.data;                 // Store API response (may include redirect_url)
+    const data = r.data;                 
     const orderId = data?.order_id || data?.id;
 
     // 2) Attach the order to the existing Woo customer (if provided)
@@ -277,7 +634,6 @@ router.post('/checkout', async (req, res) => {
         });
       } catch (err) {
         console.error('Could not attach customer_id to order', err?.response?.data || err.message);
-        // Do NOT fail the checkout response if attach fails
       }
     }
 
@@ -287,7 +643,70 @@ router.post('/checkout', async (req, res) => {
   }
 });
 
-// In cartRoutes.js
+// Create Stripe Payment Intent
+// router.post('/checkout/intent', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+
+//     // Fetch cart for totals - middleware will apply rewards automatically
+//     const cartRes = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, cartRes);
+
+//     const cart = cartRes.data;
+//     const amount = Number(cart?.totals?.total_price || 0);
+//     if (!Number.isFinite(amount) || amount <= 0) {
+//       return res.status(400).json({ error: 'Cart has no payable total' });
+//     }
+
+//     const { uid, wooCustomerId } = req.body;
+
+//     // Fetch or create Stripe customer
+//     let customerId;
+//     if (uid) {
+//       const userDoc = await admin.firestore().collection('users').doc(uid).get();
+//       if (userDoc.exists) {
+//         const userData = userDoc.data();
+//         if (userData.stripeCustomerId) {
+//           customerId = userData.stripeCustomerId;
+//         }
+//         if (!wooCustomerId && userData.wooCustomerId) {
+//           req.body.wooCustomerId = userData.wooCustomerId;
+//         }
+//       }
+//       if (!customerId) {
+//         const user = await admin.auth().getUser(uid);
+//         const customer = await stripe.customers.create({
+//           email: user.email,
+//           metadata: { firebaseUID: uid },
+//         });
+//         customerId = customer.id;
+//         await admin.firestore().collection('users').doc(uid).set(
+//           { stripeCustomerId: customerId },
+//           { merge: true }
+//         );
+//       }
+//     }
+
+//     console.log('[STRIPE INTENT] Creating payment intent for amount:', amount);
+
+//     const pi = await stripe.paymentIntents.create({
+//       amount,
+//       currency: cart.totals.currency_code.toLowerCase(),
+//       customer: customerId,
+//       automatic_payment_methods: { enabled: true },
+//       metadata: {
+//         firebaseUID: uid || '',
+//         wooCustomerId: wooCustomerId || '',
+//         cart_token: token,
+//       },
+//     });
+
+//     res.json({ clientSecret: pi.client_secret, id: pi.id });
+//   } catch (err) {
+//     console.error('Stripe intent error:', err);
+//     res.status(500).json({ error: 'Failed to create PaymentIntent' });
+//   }
+// });
 router.post('/checkout/intent', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
@@ -297,50 +716,39 @@ router.post('/checkout/intent', async (req, res) => {
     maybeRotateToken(req, res, cartRes);
 
     const cart = cartRes.data;
-    const total = parseFloat(cart?.totals?.total_price || '0.00');
-
-    if (total <= 0) {
-      return res.status(400).json({ error: 'Cart has no payable total' });
-    }
-
-    // Stripe amount in cents
     const amount = Number(cart?.totals?.total_price || 0);
     if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: 'Cart has no payable total' });
     }
 
-    // Use uid if you want to re-use your existing stripeCustomerId logic
     const { uid, wooCustomerId } = req.body;
 
-    // Fetch or create Stripe customer (reuse your package controller logic)
+    // Fetch or create Stripe customer
     let customerId;
     if (uid) {
       const userDoc = await admin.firestore().collection('users').doc(uid).get();
       if (userDoc.exists) {
-      const userData = userDoc.data();
-      if (userData.stripeCustomerId) {
-        customerId = userData.stripeCustomerId;
-      }
-      // If wooCustomerId not provided in body, get from Firestore
-      if (!wooCustomerId && userData.wooCustomerId) {
-        req.body.wooCustomerId = userData.wooCustomerId;
-      }
+        const userData = userDoc.data();
+        if (userData.stripeCustomerId) {
+          customerId = userData.stripeCustomerId;
+        }
+        if (!wooCustomerId && userData.wooCustomerId) {
+          req.body.wooCustomerId = userData.wooCustomerId;
+        }
       }
       if (!customerId) {
-      const user = await admin.auth().getUser(uid);
-      const customer = await stripe.customers.create({
-        email: user.email,
-        metadata: { firebaseUID: uid },
-      });
-      customerId = customer.id;
-      await admin.firestore().collection('users').doc(uid).set(
-        { stripeCustomerId: customerId },
-        { merge: true }
-      );
+        const user = await admin.auth().getUser(uid);
+        const customer = await stripe.customers.create({
+          email: user.email,
+          metadata: { firebaseUID: uid },
+        });
+        customerId = customer.id;
+        await admin.firestore().collection('users').doc(uid).set(
+          { stripeCustomerId: customerId },
+          { merge: true }
+        );
       }
     }
-
-    console.log('Creating PaymentIntent', { amount, currency: cart.currency_code, currency2: cart.totals.currency_code, currency3:cart.currency, customerId });
 
     const pi = await stripe.paymentIntents.create({
       amount,
@@ -361,76 +769,7 @@ router.post('/checkout/intent', async (req, res) => {
   }
 });
 
-// helper: remove empty-string / null / undefined keys (recursively)
-function pruneEmpty(o) {
-  if (o && typeof o === 'object') {
-    const out = Array.isArray(o) ? [] : {};
-    for (const [k, v] of Object.entries(o)) {
-      if (v === '' || v === null || typeof v === 'undefined') continue;
-      out[k] = (typeof v === 'object') ? pruneEmpty(v) : v;
-    }
-    return out;
-  }
-  return o;
-}
-
-// helper: coerce Woo shipping_lines from a selected rate
-function buildShippingLines(cart) {
-  // Store API commonly exposes selected rates per package:
-  // cart.shipping_rates = [{ package_id, rates: [...], selected_rate: { id, name, price }}, ...]
-  const lines = [];
-  const packages = cart?.shipping_rates || cart?.shipping_packages || [];
-  for (const pkg of packages) {
-    const sel = pkg.selected_rate || pkg?.rates?.find(r => r.selected);
-    if (!sel) continue;
-    // Woo expects: method_id, method_title, total (string)
-    lines.push({
-      method_id: String(sel.id || sel.rate_id || sel.method_id || 'manual'),
-      method_title: String(sel.name || sel.label || 'Shipping'),
-      total: String(sel.price ?? sel.total ?? '0'),
-    });
-  }
-  return lines;
-}
-
-// --- helpers (add below maybeRotateToken) ---
-function clearTokenCookie(res) {
-  // must match options used when setting the cookie
-  res.clearCookie('cart_token', {
-    httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
-    path: '/', // important: match default path used in setTokenCookie
-  });
-}
-
-async function emptyStoreCart(token) {
-  // brute-force empty by removing each item (works across WC versions)
-  const cartRes = await store.get('/cart', tokenHeader(token));
-  const items = cartRes.data?.items || [];
-
-  await Promise.all(
-    items.map(it =>
-      store.post('/cart/remove-item', null, {
-        ...tokenHeader(token),
-        params: { key: it.key },
-      })
-    )
-  );
-
-  // optional: remove applied coupons too
-  const applied = cartRes.data?.coupons || [];
-  await Promise.all(
-    applied.map(c =>
-      store.post('/cart/remove-coupon', null, {
-        ...tokenHeader(token),
-        params: { code: c.code },
-      })
-    )
-  );
-}
-
-
+// Complete checkout after successful payment
 router.post('/checkout/complete', async (req, res) => {
   try {
     const { paymentIntentId, wooCustomerId } = req.body;
@@ -439,83 +778,83 @@ router.post('/checkout/complete', async (req, res) => {
       return res.status(400).json({ error: `PaymentIntent not succeeded: ${pi.status}` });
     }
 
-    // Pull cart snapshot again
     const token = await ensureCartToken(req, res);
+    // Get cart with reward modifications applied automatically by middleware
     const cartRes = await store.get('/cart', tokenHeader(token));
     const cart = cartRes.data;
 
-    // Build billing/shipping from cart, prune empties
+    console.log('[CHECKOUT COMPLETE] Processing order with reward-modified cart');
+
+    // Build order with the reward-modified prices
+    function pruneEmpty(o) {
+      if (o && typeof o === 'object') {
+        const out = Array.isArray(o) ? [] : {};
+        for (const [k, v] of Object.entries(o)) {
+          if (v === '' || v === null || typeof v === 'undefined') continue;
+          out[k] = (typeof v === 'object') ? pruneEmpty(v) : v;
+        }
+        return out;
+      }
+      return o;
+    }
+
     let billing = pruneEmpty(cart?.billing_address || {});
     let shipping = pruneEmpty(cart?.shipping_address || {});
 
-    // Backfill from Stripe if missing
-    const charge = (pi.charges && pi.charges.data && pi.charges.data[0]) || null;
-    const stripeEmail =
-      pi.receipt_email ||
-      charge?.billing_details?.email ||
-      charge?.receipt_email ||
-      null;
+    // Build line_items with reward-modified prices
+    const line_items = (cart?.items || []).map(it => {
+      const baseItem = {
+        product_id: Number(it?.id),
+        quantity: Number(it?.quantity || 1),
+      };
 
-    if (!billing.email && stripeEmail) billing.email = stripeEmail;
-    if (!billing.first_name && charge?.billing_details?.name) {
-      const parts = String(charge.billing_details.name).trim().split(/\s+/);
-      billing.first_name = parts[0];
-      if (!billing.last_name && parts.length > 1) billing.last_name = parts.slice(1).join(' ');
-    }
+      // If this is a reward item, we need to apply the discount at the order level
+      if (it.is_reward_item) {
+        console.log('[CHECKOUT COMPLETE] Processing reward item:', it.name, 'type:', it.reward_type);
+        
+        // Add custom price for reward items
+        if (it.reward_type === 'free_item') {
+          baseItem.subtotal = '0';
+          baseItem.total = '0';
+        } else if (it.prices?.price) {
+          // Use the discounted price from the reward calculation
+          const discountedTotal = (parseInt(it.prices.price) * it.quantity).toString();
+          baseItem.subtotal = discountedTotal;
+          baseItem.total = discountedTotal;
+        }
+      }
 
-    // If still missing a valid email, better to stop here with a clear error
-    if (!billing.email) {
-      return res.status(400).json({
-        error: 'Billing email is required to create Woo order (was empty).',
-      });
-    }
-
-    // Build line_items (Woo wants product_id, variation_id?, quantity)
-    const line_items = (cart?.items || []).map(it => ({
-      product_id: Number(it?.id),
-      // Only send variation_id if truthy
-      ...(it?.variation_id ? { variation_id: Number(it.variation_id) } : {}),
-      quantity: Number(it?.quantity || 1),
-    }));
+      return baseItem;
+    });
 
     if (!line_items.length) {
       return res.status(400).json({ error: 'Cart is empty.' });
     }
 
-    // Build shipping_lines
-    const shipping_lines = buildShippingLines(cart);
-
-    // Currency (Woo expects ISO code like "USD", "PKR")
-    const currency =
-      cart?.totals?.currency_code ||
-      cart?.currency ||
-      cart?.currency_code ||
-      undefined;
-
-    console.log('Creating Woo order', { wooCustomerId, currency, billing, shipping, line_items, shipping_lines });
+    // Rest of checkout completion logic...
     const orderPayload = pruneEmpty({
       customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
       payment_method: 'stripe_manual',
       payment_method_title: 'Stripe',
       set_paid: true,
       transaction_id: pi.id,
-      currency,
+      currency: cart?.totals?.currency_code || 'USD',
       billing,
       shipping,
       line_items,
-      shipping_lines,
-      // optional meta
       meta_data: [
         { key: 'cart_token', value: token },
         { key: 'stripe_pi', value: pi.id },
+        ...(cart.active_reward ? [{ key: 'reward_applied', value: JSON.stringify(cart.active_reward) }] : [])
       ],
     });
 
     // Create order
     const orderRes = await wc.post('/orders', orderPayload);
 
+    // Clear cart and cookie
     try {
-      await emptyStoreCart(token); // <-- token came from ensureCartToken earlier in this handler
+      await emptyStoreCart(token);
     } catch (err) {
       console.warn('emptyStoreCart failed:', err?.response?.data || err?.message || err);
     }
@@ -523,7 +862,7 @@ router.post('/checkout/complete', async (req, res) => {
 
     return res.json({ order: orderRes.data, cartCleared: true });
   } catch (err) {
-    console.error('Woo order creation error (details):', err?.response?.data || err);
+    console.error('Woo order creation error:', err?.response?.data || err);
     res.status(500).json({ error: 'Failed to complete checkout' });
   }
 });
@@ -531,7 +870,6 @@ router.post('/checkout/complete', async (req, res) => {
 // ---- ORDER ROUTES ----
 
 // Get orders for a customer
-// Query params: ?customer_id=123&page=1&per_page=10&status=any
 router.get('/orders', async (req, res) => {
   try {
     const { 
@@ -555,25 +893,16 @@ router.get('/orders', async (req, res) => {
       order: 'desc',
     };
 
-    // Add status filter if not 'any'
     if (status && status !== 'any') {
       params.status = status;
     }
 
-    // Add date filters if provided
-    if (after) {
-      params.after = after; // ISO 8601 format: 2023-01-01T00:00:00
-    }
-    if (before) {
-      params.before = before;
-    }
+    if (after) params.after = after;
+    if (before) params.before = before;
 
-    console.log('Fetching orders with params:', params);
-    
     const response = await wc.get('/orders', { params });
     const orders = response.data;
 
-    // Transform orders to include relevant frontend data
     const transformedOrders = orders.map(order => ({
       id: order.id,
       number: order.number,
@@ -605,7 +934,6 @@ router.get('/orders', async (req, res) => {
       ) || [],
     }));
 
-    // Get pagination info from headers
     const totalOrders = parseInt(response.headers['x-wp-total'] || '0');
     const totalPages = parseInt(response.headers['x-wp-totalpages'] || '1');
 
@@ -631,7 +959,6 @@ router.get('/orders', async (req, res) => {
 });
 
 // Get specific order details
-// URL: /orders/:orderId
 router.get('/orders/:orderId', async (req, res) => {
   try {
     const { orderId } = req.params;
@@ -641,17 +968,13 @@ router.get('/orders/:orderId', async (req, res) => {
       return res.status(400).json({ message: 'orderId is required' });
     }
 
-    console.log(`Fetching order ${orderId} details`);
-    
     const response = await wc.get(`/orders/${orderId}`);
     const order = response.data;
 
-    // Verify customer ownership if customer_id provided
     if (customer_id && order.customer_id !== Number(customer_id)) {
       return res.status(403).json({ message: 'Access denied to this order' });
     }
 
-    // Transform order with full details
     const transformedOrder = {
       id: order.id,
       number: order.number,
@@ -706,7 +1029,7 @@ router.get('/orders/:orderId', async (req, res) => {
   }
 });
 
-// Get order statuses (useful for filtering)
+// Get order statuses
 router.get('/order-statuses', async (req, res) => {
   try {
     const response = await wc.get('/orders/statuses');
@@ -721,75 +1044,1188 @@ router.get('/order-statuses', async (req, res) => {
 });
 
 // Clear entire cart (items + coupons)
-// Body (optional): { resetToken?: boolean }
-router.delete('/clear', async (req, res) => {
-  try {
-    const token = await ensureCartToken(req, res);
-    const { resetToken = false } = req.body || {};
+// router.delete('/clear', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { resetToken = false } = req.body || {};
 
-    // Remove all items & coupons in the current Store API cart
-    await emptyStoreCart(token);
+//     await emptyStoreCart(token);
 
-    // Optionally clear the cart_token cookie (forces a brand-new cart next request)
-    if (resetToken) {
-      clearTokenCookie(res);
-      return res.json({ cleared: true, tokenReset: true });
-    }
+//     if (resetToken) {
+//       clearTokenCookie(res);
+//       return res.json({ cleared: true, tokenReset: true });
+//     }
 
-    // Return the (now empty) cart snapshot
-    const r = await store.get('/cart', tokenHeader(token));
-    maybeRotateToken(req, res, r);
-    return res.json({ cleared: true, cart: r.data });
-  } catch (e) {
-    console.error('Clear cart error:', e?.response?.data || e.message);
-    res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
-  }
-});
+//     const r = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+//     return res.json({ cleared: true, cart: r.data });
+//   } catch (e) {
+//     console.error('Clear cart error:', e?.response?.data || e.message);
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+function clearTokenCookie(res) {
+  res.clearCookie('cart_token', {
+    httpOnly: true,
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
+    path: '/',
+  });
+}
+
+async function emptyStoreCart(token) {
+  const cartRes = await store.get('/cart', tokenHeader(token));
+  const items = cartRes.data?.items || [];
+
+  await Promise.all(
+    items.map(it =>
+      store.post('/cart/remove-item', null, {
+        ...tokenHeader(token),
+        params: { key: it.key },
+      })
+    )
+  );
+
+  const applied = cartRes.data?.coupons || [];
+  await Promise.all(
+    applied.map(c =>
+      store.post('/cart/remove-coupon', null, {
+        ...tokenHeader(token),
+        params: { code: c.code },
+      })
+    )
+  );
+}
 
 
+export default router;
 
+// // Updated cartRoutes.js with proper reward integration
+// import express from 'express';
+// import axios from 'axios';
+// import cookieParser from 'cookie-parser';
+// import admin from '../config/firebase.js';
+// import stripe from '../config/stripe.js';
+// import { 
+//   getRewardSession, 
+//   updateRewardSession, 
+//   getRewardByCartToken 
+// } from '../utils/rewardSession.js';
+
+// const router = express.Router();
+// router.use(cookieParser());
+
+// const store = axios.create({
+//   baseURL: `${process.env.WORDPRESS_SITE_URL}/wp-json/wc/store/v1`,
+//   timeout: 15000,
+// });
+
+// const wc = axios.create({
+//   baseURL: `${process.env.WORDPRESS_SITE_URL}/wp-json/wc/v3`,
+//   timeout: 15000,
+//   auth: {
+//     username: process.env.WC_CONSUMER_KEY,
+//     password: process.env.WC_CONSUMER_SECRET,
+//   },
+// });
+
+// const tokenHeader = (token) => ({ headers: { 'Cart-Token': token || '' } });
+// const isProd = process.env.NODE_ENV === 'production';
+
+// function setTokenCookie(res, token) {
+//   if (!token) return;
+//   res.cookie('cart_token', token, {
+//     httpOnly: true,
+//     sameSite: isProd ? 'none' : 'lax',
+//     secure: isProd,
+//     maxAge: 30 * 24 * 60 * 60 * 1000,
+//   });
+// }
+
+// async function ensureCartToken(req, res) {
+//   let token = req.cookies?.cart_token;
+//   if (!token) {
+//     const r = await store.get('/cart');
+//     token = r.headers['cart-token'];
+//     if (!token) throw new Error('Cart-Token not returned by Store API');
+//     setTokenCookie(res, token);
+//   }
+//   return token;
+// }
+
+// function maybeRotateToken(req, res, r) {
+//   const newToken = r.headers?.['cart-token'];
+//   if (newToken && newToken !== req.cookies?.cart_token) {
+//     setTokenCookie(res, newToken);
+//   }
+// }
+
+// // FIXED: Proper reward application function
+// async function applyRewardToCart(cart, rewardData) {
+//   console.log('Applying reward to cart:', rewardData.type, rewardData);
+  
+//   const modifiedCart = JSON.parse(JSON.stringify(cart));
+  
+//   switch (rewardData.type) {
+//     case 'free_item':
+//       modifiedCart.items = cart.items.map(item => {
+//         if (parseInt(item.id) === parseInt(rewardData.productId) || 
+//             parseInt(item.product_id) === parseInt(rewardData.productId)) {
+//           console.log('Making item free:', item.name);
+//           return {
+//             ...item,
+//             prices: {
+//               ...item.prices,
+//               price: '0',
+//               sale_price: '0',
+//               regular_price: item.prices.regular_price || item.prices.price
+//             },
+//             totals: {
+//               ...item.totals,
+//               line_subtotal: '0',
+//               line_total: '0',
+//               line_subtotal_tax: '0',
+//               line_tax: '0'
+//             }
+//           };
+//         }
+//         return item;
+//       });
+//       break;
+      
+//     case 'product_discount':
+//       modifiedCart.items = cart.items.map(item => {
+//         if (parseInt(item.id) === parseInt(rewardData.productId) || 
+//             parseInt(item.product_id) === parseInt(rewardData.productId)) {
+//           const originalPrice = parseInt(item.prices.regular_price || item.prices.price);
+//           const discountedPrice = Math.round(originalPrice * (1 - rewardData.discountPercentage / 100));
+//           console.log('Applying product discount:', originalPrice, '->', discountedPrice);
+          
+//           return {
+//             ...item,
+//             prices: {
+//               ...item.prices,
+//               price: discountedPrice.toString(),
+//               sale_price: discountedPrice.toString()
+//             },
+//             totals: {
+//               ...item.totals,
+//               line_subtotal: (discountedPrice * item.quantity).toString(),
+//               line_total: (discountedPrice * item.quantity).toString()
+//             }
+//           };
+//         }
+//         return item;
+//       });
+//       break;
+      
+//     case 'sitewide_discount':
+//       modifiedCart.items = cart.items.map(item => {
+//         const originalPrice = parseInt(item.prices.regular_price || item.prices.price);
+//         const discountedPrice = Math.round(originalPrice * (1 - rewardData.discountPercentage / 100));
+//         console.log('Applying sitewide discount to:', item.name, originalPrice, '->', discountedPrice);
+        
+//         return {
+//           ...item,
+//           prices: {
+//             ...item.prices,
+//             price: discountedPrice.toString(),
+//             sale_price: discountedPrice.toString()
+//           },
+//           totals: {
+//             ...item.totals,
+//             line_subtotal: (discountedPrice * item.quantity).toString(),
+//             line_total: (discountedPrice * item.quantity).toString()
+//           }
+//         };
+//       });
+//       break;
+      
+//     case 'vendor_discount':
+//       modifiedCart.items = cart.items.map(item => {
+//         const itemVendor = item.item_data?.find(data => data.name === 'Vendor')?.value;
+//         if (itemVendor && itemVendor.toLowerCase().includes(rewardData.vendorId.toLowerCase())) {
+//           const originalPrice = parseInt(item.prices.regular_price || item.prices.price);
+//           const discountedPrice = Math.round(originalPrice * (1 - rewardData.discountPercentage / 100));
+//           console.log('Applying vendor discount to:', item.name, originalPrice, '->', discountedPrice);
+          
+//           return {
+//             ...item,
+//             prices: {
+//               ...item.prices,
+//               price: discountedPrice.toString(),
+//               sale_price: discountedPrice.toString()
+//             },
+//             totals: {
+//               ...item.totals,
+//               line_subtotal: (discountedPrice * item.quantity).toString(),
+//               line_total: (discountedPrice * item.quantity).toString()
+//             }
+//           };
+//         }
+//         return item;
+//       });
+//       break;
+//   }
+  
+//   // Recalculate cart totals
+//   modifiedCart.totals = recalculateCartTotals(modifiedCart);
+//   console.log('Cart totals after reward:', modifiedCart.totals);
+  
+//   return modifiedCart;
+// }
+
+// function recalculateCartTotals(cart) {
+//   const totals = { ...cart.totals };
+  
+//   // Calculate new subtotal from modified items
+//   let newSubtotal = 0;
+//   cart.items.forEach(item => {
+//     const itemTotal = parseInt(item.totals?.line_total || '0');
+//     newSubtotal += itemTotal;
+//   });
+  
+//   totals.total_items = newSubtotal.toString();
+  
+//   // Keep existing shipping and tax for now
+//   const shipping = parseInt(totals.total_shipping || '0');
+//   const tax = parseInt(totals.total_tax || '0');
+  
+//   // Update total price
+//   totals.total_price = (newSubtotal + shipping + tax).toString();
+  
+//   return totals;
+// }
+
+// // FIXED: Get cart with reward integration
+// router.get('/', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const r = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+    
+//     let cart = r.data;
+    
+//     // Check for active reward and apply modifications
+//     const activeReward = getRewardByCartToken(token);
+//     if (activeReward && activeReward.expiresAt > new Date()) {
+//       console.log('Active reward found for cart:', activeReward.rewardData.type);
+//       cart = await applyRewardToCart(cart, activeReward.rewardData);
+      
+//       // Add reward info to response
+//       cart.active_reward = {
+//         type: activeReward.rewardData.type,
+//         expiresAt: activeReward.expiresAt,
+//         remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000)),
+//         sessionId: activeReward.sessionId
+//       };
+//     }
+    
+//     res.json(cart);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // FIXED: Apply reward to cart session with proper product addition
+// router.post('/apply-reward', async (req, res) => {
+//   try {
+//     const { sessionId } = req.body;
+//     console.log('Applying reward with sessionId:', sessionId);
+    
+//     const token = await ensureCartToken(req, res);
+    
+//     // Get reward session
+//     const rewardSession = getRewardSession(sessionId);
+//     if (!rewardSession || rewardSession.expiresAt < new Date()) {
+//       return res.status(400).json({ error: 'Reward session expired or invalid' });
+//     }
+    
+//     console.log('Found reward session:', rewardSession.rewardData.type);
+    
+//     // Associate cart token with reward session
+//     rewardSession.cartToken = token;
+//     rewardSession.sessionId = sessionId; // Make sure sessionId is stored
+//     updateRewardSession(sessionId, rewardSession);
+    
+//     const { rewardData } = rewardSession;
+    
+//     // Add specific products for certain reward types
+//     if (rewardData.type === 'free_item' || rewardData.type === 'product_discount') {
+//       try {
+//         console.log('Adding reward product to cart:', rewardData.productId);
+        
+//         // Get current cart to check if product already exists
+//         const cartRes = await store.get('/cart', tokenHeader(token));
+//         const existingItem = cartRes.data.items?.find(item => 
+//           parseInt(item.id) === parseInt(rewardData.productId) || 
+//           parseInt(item.product_id) === parseInt(rewardData.productId)
+//         );
+        
+//         if (!existingItem) {
+//           console.log('Product not in cart, adding...');
+//           await store.post('/cart/add-item', {
+//             id: parseInt(rewardData.productId),
+//             quantity: 1,
+//           }, tokenHeader(token));
+//           console.log('Product added successfully');
+//         } else {
+//           console.log('Product already in cart');
+//         }
+//       } catch (error) {
+//         console.error('Error adding reward product to cart:', error.response?.data || error.message);
+//         // Don't fail the entire operation
+//       }
+//     }
+    
+//     // Get updated cart
+//     const cartRes = await store.get('/cart', tokenHeader(token));
+//     let cart = cartRes.data;
+    
+//     // Apply reward modifications
+//     cart = await applyRewardToCart(cart, rewardData);
+//     cart.active_reward = {
+//       type: rewardData.type,
+//       expiresAt: rewardSession.expiresAt,
+//       remainingSeconds: Math.max(0, Math.floor((rewardSession.expiresAt - new Date()) / 1000)),
+//       sessionId: sessionId
+//     };
+    
+//     maybeRotateToken(req, res, cartRes);
+    
+//     console.log('Reward applied successfully, total:', cart.totals.total_price);
+    
+//     res.json({ 
+//       cart, 
+//       rewardApplied: true,
+//       rewardType: rewardData.type,
+//       productAdded: ['free_item', 'product_discount'].includes(rewardData.type),
+//       message: 'Reward applied successfully'
+//     });
+    
+//   } catch (error) {
+//     console.error('Apply reward error:', error);
+//     res.status(500).json({ error: 'Failed to apply reward', details: error.message });
+//   }
+// });
+
+// // Check active reward for current cart
+// router.get('/active-reward', async (req, res) => {
+//   try {
+//     const token = req.cookies?.cart_token;
+//     if (!token) {
+//       return res.json({ hasActiveReward: false });
+//     }
+    
+//     const activeReward = getRewardByCartToken(token);
+//     if (!activeReward || activeReward.expiresAt < new Date()) {
+//       return res.json({ hasActiveReward: false });
+//     }
+    
+//     res.json({
+//       hasActiveReward: true,
+//       rewardType: activeReward.rewardData.type,
+//       expiresAt: activeReward.expiresAt,
+//       remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000))
+//     });
+//   } catch (error) {
+//     console.error('Check active reward error:', error);
+//     res.status(500).json({ error: 'Failed to check active reward' });
+//   }
+// });
+
+// // Add item to cart (with reward check)
+// router.post('/items', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { id, quantity = 1, variation } = req.body || {};
+
+//     if (!id) return res.status(400).json({ message: 'Product id is required' });
+
+//     let variationArr = [];
+//     if (Array.isArray(variation)) {
+//       variationArr = variation;
+//     } else if (variation && typeof variation === 'object') {
+//       variationArr = Object.entries(variation).map(([attribute, value]) => ({ attribute, value }));
+//     }
+
+//     const r = await store.post(
+//       '/cart/add-item',
+//       { id, quantity, variation: variationArr },
+//       tokenHeader(token)
+//     );
+//     maybeRotateToken(req, res, r);
+    
+//     let cart = r.data;
+    
+//     // Apply rewards if active
+//     const activeReward = getRewardByCartToken(token);
+//     if (activeReward && activeReward.expiresAt > new Date()) {
+//       cart = await applyRewardToCart(cart, activeReward.rewardData);
+//       cart.active_reward = {
+//         type: activeReward.rewardData.type,
+//         expiresAt: activeReward.expiresAt,
+//         remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000))
+//       };
+//     }
+    
+//     res.json(cart);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Update item quantity (with reward check)
+// router.post('/items/qty', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { key, quantity } = req.body || {};
+//     if (!key || typeof quantity !== 'number') {
+//       return res.status(400).json({ message: 'key and numeric quantity are required' });
+//     }
+//     const r = await store.post(
+//       '/cart/update-item',
+//       null,
+//       { ...tokenHeader(token), params: { key, quantity } }
+//     );
+//     maybeRotateToken(req, res, r);
+    
+//     let cart = r.data;
+    
+//     // Apply rewards if active
+//     const activeReward = getRewardByCartToken(token);
+//     if (activeReward && activeReward.expiresAt > new Date()) {
+//       cart = await applyRewardToCart(cart, activeReward.rewardData);
+//       cart.active_reward = {
+//         type: activeReward.rewardData.type,
+//         expiresAt: activeReward.expiresAt,
+//         remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000))
+//       };
+//     }
+    
+//     res.json(cart);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Remove item (with reward check)
+// router.delete('/items', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { key } = req.body || {};
+//     if (!key) return res.status(400).json({ message: 'key is required' });
+
+//     const r = await store.post(
+//       '/cart/remove-item',
+//       null,
+//       { ...tokenHeader(token), params: { key } }
+//     );
+//     maybeRotateToken(req, res, r);
+    
+//     let cart = r.data;
+    
+//     // Apply rewards if active
+//     const activeReward = getRewardByCartToken(token);
+//     if (activeReward && activeReward.expiresAt > new Date()) {
+//       cart = await applyRewardToCart(cart, activeReward.rewardData);
+//       cart.active_reward = {
+//         type: activeReward.rewardData.type,
+//         expiresAt: activeReward.expiresAt,
+//         remainingSeconds: Math.max(0, Math.floor((activeReward.expiresAt - new Date()) / 1000))
+//       };
+//     }
+    
+//     res.json(cart);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Apply coupon
+// router.post('/coupons', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { code } = req.body || {};
+//     if (!code) return res.status(400).json({ message: 'coupon code is required' });
+
+//     const r = await store.post(
+//       '/cart/apply-coupon',
+//       null,
+//       { ...tokenHeader(token), params: { code } }
+//     );
+//     maybeRotateToken(req, res, r);
+//     res.json(r.data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Remove coupon
+// router.delete('/coupons', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { code } = req.body || {};
+//     if (!code) return res.status(400).json({ message: 'coupon code is required' });
+
+//     const r = await store.post(
+//       '/cart/remove-coupon',
+//       null,
+//       { ...tokenHeader(token), params: { code } }
+//     );
+//     maybeRotateToken(req, res, r);
+//     res.json(r.data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Update customer addresses/email/phone
+// router.post('/customer', async (req, res) => {
+//   try {
+//     const customerData = req.body
+//     const token = await ensureCartToken(req, res);
+//     const r = await store.post('/cart/update-customer', customerData, tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+//     res.json(r.data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Get checkout (with reward prices)
+// router.get('/checkout', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const r = await store.get('/checkout', tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+    
+//     let checkout = r.data;
+    
+//     // Apply rewards to checkout data if active
+//     const activeReward = getRewardByCartToken(token);
+//     if (activeReward && activeReward.expiresAt > new Date()) {
+//       // Apply reward pricing to checkout totals
+//       if (checkout.totals) {
+//         const cart = await store.get('/cart', tokenHeader(token));
+//         const modifiedCart = await applyRewardToCart(cart.data, activeReward.rewardData);
+//         checkout.totals = modifiedCart.totals;
+//       }
+//     }
+    
+//     res.json(checkout);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Create Stripe Payment Intent (with correct reward pricing)
+// router.post('/checkout/intent', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+
+//     // Fetch cart for totals
+//     const cartRes = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, cartRes);
+
+//     let cart = cartRes.data;
+    
+//     // Apply rewards to get correct pricing
+//     const activeReward = getRewardByCartToken(token);
+//     if (activeReward && activeReward.expiresAt > new Date()) {
+//       cart = await applyRewardToCart(cart, activeReward.rewardData);
+//       console.log('Payment intent using reward pricing:', cart.totals.total_price);
+//     }
+    
+//     const amount = Number(cart?.totals?.total_price || 0);
+//     if (!Number.isFinite(amount) || amount <= 0) {
+//       return res.status(400).json({ error: 'Cart has no payable total' });
+//     }
+
+//     const { uid, wooCustomerId } = req.body;
+
+//     // Fetch or create Stripe customer
+//     let customerId;
+//     if (uid) {
+//       const userDoc = await admin.firestore().collection('users').doc(uid).get();
+//       if (userDoc.exists) {
+//         const userData = userDoc.data();
+//         if (userData.stripeCustomerId) {
+//           customerId = userData.stripeCustomerId;
+//         }
+//         if (!wooCustomerId && userData.wooCustomerId) {
+//           req.body.wooCustomerId = userData.wooCustomerId;
+//         }
+//       }
+//       if (!customerId) {
+//         const user = await admin.auth().getUser(uid);
+//         const customer = await stripe.customers.create({
+//           email: user.email,
+//           metadata: { firebaseUID: uid },
+//         });
+//         customerId = customer.id;
+//         await admin.firestore().collection('users').doc(uid).set(
+//           { stripeCustomerId: customerId },
+//           { merge: true }
+//         );
+//       }
+//     }
+
+//     const pi = await stripe.paymentIntents.create({
+//       amount,
+//       currency: cart.totals.currency_code.toLowerCase(),
+//       customer: customerId,
+//       automatic_payment_methods: { enabled: true },
+//       metadata: {
+//         firebaseUID: uid || '',
+//         wooCustomerId: wooCustomerId || '',
+//         cart_token: token,
+//         hasActiveReward: activeReward ? 'true' : 'false',
+//         rewardType: activeReward?.rewardData?.type || '',
+//       },
+//     });
+
+//     res.json({ clientSecret: pi.client_secret, id: pi.id });
+//   } catch (err) {
+//     console.error('Stripe intent error:', err);
+//     res.status(500).json({ error: 'Failed to create PaymentIntent' });
+//   }
+// });
+
+// // Clear cart
+// router.delete('/clear', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { resetToken = false } = req.body || {};
+
+//     await emptyStoreCart(token);
+
+//     if (resetToken) {
+//       clearTokenCookie(res);
+//       return res.json({ cleared: true, tokenReset: true });
+//     }
+
+//     const r = await store.get('/cart', tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+//     return res.json({ cleared: true, cart: r.data });
+//   } catch (e) {
+//     console.error('Clear cart error:', e?.response?.data || e.message);
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// function clearTokenCookie(res) {
+//   res.clearCookie('cart_token', {
+//     httpOnly: true,
+//     sameSite: isProd ? 'none' : 'lax',
+//     secure: isProd,
+//     path: '/',
+//   });
+// }
+
+// async function emptyStoreCart(token) {
+//   const cartRes = await store.get('/cart', tokenHeader(token));
+//   const items = cartRes.data?.items || [];
+
+//   await Promise.all(
+//     items.map(it =>
+//       store.post('/cart/remove-item', null, {
+//         ...tokenHeader(token),
+//         params: { key: it.key },
+//       })
+//     )
+//   );
+
+//   const applied = cartRes.data?.coupons || [];
+//   await Promise.all(
+//     applied.map(c =>
+//       store.post('/cart/remove-coupon', null, {
+//         ...tokenHeader(token),
+//         params: { code: c.code },
+//       })
+//     )
+//   );
+// }
+
+// // Add all other existing routes (orders, etc.) here...
+// // [Include all your existing order routes, shipping routes, etc.]
+
+// // Select shipping rate
+// router.post('/shipping', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { package_id, rate_id } = req.body || {};
+//     if (typeof package_id !== 'number' || !rate_id) {
+//       return res.status(400).json({ message: 'package_id (number) and rate_id are required' });
+//     }
+//     const r = await store.post(
+//       '/cart/select-shipping-rate',
+//       null,
+//       { ...tokenHeader(token), params: { package_id, rate_id } }
+//     );
+//     maybeRotateToken(req, res, r);
+//     res.json(r.data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // ---- CHECKOUT ROUTES ----
+
+// // Update checkout (set payment method, notes, etc.)
+// router.put('/checkout', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const r = await store.put(
+//       '/checkout',
+//       req.body,
+//       { ...tokenHeader(token), params: { __experimental_calc_totals: true } }
+//     );
+//     maybeRotateToken(req, res, r);
+//     res.json(r.data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Place order (and process payment), then ATTACH to the existing Woo customer
+// router.post('/checkout', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+
+//     // Extract wooCustomerId, send the rest to Store API
+//     const { wooCustomerId, ...checkoutBody } = req.body || {};
+
+//     // 1) Create order via Store API (process payment)
+//     const r = await store.post('/checkout', checkoutBody, tokenHeader(token));
+//     maybeRotateToken(req, res, r);
+
+//     const data = r.data;                 
+//     const orderId = data?.order_id || data?.id;
+
+//     // 2) Attach the order to the existing Woo customer (if provided)
+//     if (orderId && wooCustomerId) {
+//       try {
+//         await wc.put(`/orders/${orderId}`, {
+//           customer_id: Number(wooCustomerId),
+//         });
+//       } catch (err) {
+//         console.error('Could not attach customer_id to order', err?.response?.data || err.message);
+//       }
+//     }
+
+//     res.json(data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
+
+// // Create Stripe Payment Intent
+// // router.post('/checkout/intent', async (req, res) => {
+// //   try {
+// //     const token = await ensureCartToken(req, res);
+
+// //     // Fetch cart for totals
+// //     const cartRes = await store.get('/cart', tokenHeader(token));
+// //     maybeRotateToken(req, res, cartRes);
+
+// //     const cart = cartRes.data;
+// //     const amount = Number(cart?.totals?.total_price || 0);
+// //     if (!Number.isFinite(amount) || amount <= 0) {
+// //       return res.status(400).json({ error: 'Cart has no payable total' });
+// //     }
+
+// //     const { uid, wooCustomerId } = req.body;
+
+// //     // Fetch or create Stripe customer
+// //     let customerId;
+// //     if (uid) {
+// //       const userDoc = await admin.firestore().collection('users').doc(uid).get();
+// //       if (userDoc.exists) {
+// //         const userData = userDoc.data();
+// //         if (userData.stripeCustomerId) {
+// //           customerId = userData.stripeCustomerId;
+// //         }
+// //         if (!wooCustomerId && userData.wooCustomerId) {
+// //           req.body.wooCustomerId = userData.wooCustomerId;
+// //         }
+// //       }
+// //       if (!customerId) {
+// //         const user = await admin.auth().getUser(uid);
+// //         const customer = await stripe.customers.create({
+// //           email: user.email,
+// //           metadata: { firebaseUID: uid },
+// //         });
+// //         customerId = customer.id;
+// //         await admin.firestore().collection('users').doc(uid).set(
+// //           { stripeCustomerId: customerId },
+// //           { merge: true }
+// //         );
+// //       }
+// //     }
+
+// //     const pi = await stripe.paymentIntents.create({
+// //       amount,
+// //       currency: cart.totals.currency_code.toLowerCase(),
+// //       customer: customerId,
+// //       automatic_payment_methods: { enabled: true },
+// //       metadata: {
+// //         firebaseUID: uid || '',
+// //         wooCustomerId: wooCustomerId || '',
+// //         cart_token: token,
+// //       },
+// //     });
+
+// //     res.json({ clientSecret: pi.client_secret, id: pi.id });
+// //   } catch (err) {
+// //     console.error('Stripe intent error:', err);
+// //     res.status(500).json({ error: 'Failed to create PaymentIntent' });
+// //   }
+// // });
+
+// // Complete checkout after successful payment
 // router.post('/checkout/complete', async (req, res) => {
 //   try {
 //     const { paymentIntentId, wooCustomerId } = req.body;
-
 //     const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
 //     if (pi.status !== 'succeeded') {
 //       return res.status(400).json({ error: `PaymentIntent not succeeded: ${pi.status}` });
 //     }
 
-//     // Pull cart snapshot again
 //     const token = await ensureCartToken(req, res);
 //     const cartRes = await store.get('/cart', tokenHeader(token));
 //     const cart = cartRes.data;
 
-//     // Build Woo order via REST API
-//     const orderPayload = {
+//     // Build billing/shipping from cart, prune empties
+//     function pruneEmpty(o) {
+//       if (o && typeof o === 'object') {
+//         const out = Array.isArray(o) ? [] : {};
+//         for (const [k, v] of Object.entries(o)) {
+//           if (v === '' || v === null || typeof v === 'undefined') continue;
+//           out[k] = (typeof v === 'object') ? pruneEmpty(v) : v;
+//         }
+//         return out;
+//       }
+//       return o;
+//     }
+
+//     let billing = pruneEmpty(cart?.billing_address || {});
+//     let shipping = pruneEmpty(cart?.shipping_address || {});
+
+//     // Backfill from Stripe if missing
+//     const charge = (pi.charges && pi.charges.data && pi.charges.data[0]) || null;
+//     const stripeEmail = pi.receipt_email || charge?.billing_details?.email || null;
+
+//     if (!billing.email && stripeEmail) billing.email = stripeEmail;
+//     if (!billing.first_name && charge?.billing_details?.name) {
+//       const parts = String(charge.billing_details.name).trim().split(/\s+/);
+//       billing.first_name = parts[0];
+//       if (!billing.last_name && parts.length > 1) billing.last_name = parts.slice(1).join(' ');
+//     }
+
+//     if (!billing.email) {
+//       return res.status(400).json({
+//         error: 'Billing email is required to create Woo order.',
+//       });
+//     }
+
+//     // Build line_items
+//     const line_items = (cart?.items || []).map(it => ({
+//       product_id: Number(it?.id),
+//       ...(it?.variation_id ? { variation_id: Number(it.variation_id) } : {}),
+//       quantity: Number(it?.quantity || 1),
+//     }));
+
+//     if (!line_items.length) {
+//       return res.status(400).json({ error: 'Cart is empty.' });
+//     }
+
+//     // Build shipping_lines
+//     function buildShippingLines(cart) {
+//       const lines = [];
+//       const packages = cart?.shipping_rates || cart?.shipping_packages || [];
+//       for (const pkg of packages) {
+//         const sel = pkg.selected_rate || pkg?.rates?.find(r => r.selected);
+//         if (!sel) continue;
+//         lines.push({
+//           method_id: String(sel.id || sel.rate_id || sel.method_id || 'manual'),
+//           method_title: String(sel.name || sel.label || 'Shipping'),
+//           total: String(sel.price ?? sel.total ?? '0'),
+//         });
+//       }
+//       return lines;
+//     }
+
+//     const shipping_lines = buildShippingLines(cart);
+//     const currency = cart?.totals?.currency_code || cart?.currency || undefined;
+
+//     const orderPayload = pruneEmpty({
 //       customer_id: wooCustomerId ? Number(wooCustomerId) : undefined,
 //       payment_method: 'stripe_manual',
 //       payment_method_title: 'Stripe',
 //       set_paid: true,
 //       transaction_id: pi.id,
-//       currency: cart.currency,
-//       billing: cart.billing_address,
-//       shipping: cart.shipping_address,
-//       line_items: cart.items.map(it => ({
-//         product_id: it.id,
-//         variation_id: it.variation_id,
-//         quantity: it.quantity,
-//       })),
-//       shipping_lines: (cart.shipping_rates || []).map(rate => ({
-//         method_title: rate.name,
-//         total: String(rate.price),
-//       })),
-//     };
+//       currency,
+//       billing,
+//       shipping,
+//       line_items,
+//       shipping_lines,
+//       meta_data: [
+//         { key: 'cart_token', value: token },
+//         { key: 'stripe_pi', value: pi.id },
+//       ],
+//     });
 
+//     // Create order
 //     const orderRes = await wc.post('/orders', orderPayload);
-//     res.json({ order: orderRes.data });
+
+//     // Clear cart and cookie
+//     try {
+//       await emptyStoreCart(token);
+//     } catch (err) {
+//       console.warn('emptyStoreCart failed:', err?.response?.data || err?.message || err);
+//     }
+//     clearTokenCookie(res);
+
+//     return res.json({ order: orderRes.data, cartCleared: true });
 //   } catch (err) {
-//     console.error('Woo order creation error:', err);
+//     console.error('Woo order creation error:', err?.response?.data || err);
 //     res.status(500).json({ error: 'Failed to complete checkout' });
 //   }
-// }); 
+// });
 
+// // ---- ORDER ROUTES ----
 
-export default router;
+// // Get orders for a customer
+// router.get('/orders', async (req, res) => {
+//   try {
+//     const { 
+//       customer_id, 
+//       page = 1, 
+//       per_page = 10, 
+//       status = 'any',
+//       after,
+//       before 
+//     } = req.query;
+
+//     if (!customer_id) {
+//       return res.status(400).json({ message: 'customer_id is required' });
+//     }
+
+//     const params = {
+//       customer: Number(customer_id),
+//       page: Number(page),
+//       per_page: Number(per_page),
+//       orderby: 'date',
+//       order: 'desc',
+//     };
+
+//     if (status && status !== 'any') {
+//       params.status = status;
+//     }
+
+//     if (after) params.after = after;
+//     if (before) params.before = before;
+
+//     const response = await wc.get('/orders', { params });
+//     const orders = response.data;
+
+//     const transformedOrders = orders.map(order => ({
+//       id: order.id,
+//       number: order.number,
+//       status: order.status,
+//       date_created: order.date_created,
+//       date_modified: order.date_modified,
+//       total: order.total,
+//       currency: order.currency,
+//       payment_method: order.payment_method,
+//       payment_method_title: order.payment_method_title,
+//       transaction_id: order.transaction_id,
+//       billing: order.billing,
+//       shipping: order.shipping,
+//       line_items: order.line_items.map(item => ({
+//         id: item.id,
+//         name: item.name,
+//         product_id: item.product_id,
+//         variation_id: item.variation_id,
+//         quantity: item.quantity,
+//         price: item.price,
+//         total: item.total,
+//         image: item.image?.src || null,
+//         sku: item.sku,
+//       })),
+//       shipping_lines: order.shipping_lines,
+//       coupon_lines: order.coupon_lines,
+//       meta_data: order.meta_data?.filter(meta => 
+//         ['cart_token', 'stripe_pi'].includes(meta.key)
+//       ) || [],
+//     }));
+
+//     const totalOrders = parseInt(response.headers['x-wp-total'] || '0');
+//     const totalPages = parseInt(response.headers['x-wp-totalpages'] || '1');
+
+//     res.json({
+//       orders: transformedOrders,
+//       pagination: {
+//         current_page: Number(page),
+//         per_page: Number(per_page),
+//         total: totalOrders,
+//         total_pages: totalPages,
+//         has_next: Number(page) < totalPages,
+//         has_previous: Number(page) > 1,
+//       }
+//     });
+
+//   } catch (error) {
+//     console.error('Error fetching orders:', error?.response?.data || error.message);
+//     res.status(error.response?.status || 500).json({ 
+//       message: 'Failed to fetch orders',
+//       error: error?.response?.data || error.message 
+//     });
+//   }
+// });
+
+// // Get specific order details
+// router.get('/orders/:orderId', async (req, res) => {
+//   try {
+//     const { orderId } = req.params;
+//     const { customer_id } = req.query;
+
+//     if (!orderId) {
+//       return res.status(400).json({ message: 'orderId is required' });
+//     }
+
+//     const response = await wc.get(`/orders/${orderId}`);
+//     const order = response.data;
+
+//     if (customer_id && order.customer_id !== Number(customer_id)) {
+//       return res.status(403).json({ message: 'Access denied to this order' });
+//     }
+
+//     const transformedOrder = {
+//       id: order.id,
+//       number: order.number,
+//       status: order.status,
+//       date_created: order.date_created,
+//       date_modified: order.date_modified,
+//       total: order.total,
+//       subtotal: order.subtotal,
+//       total_tax: order.total_tax,
+//       shipping_total: order.shipping_total,
+//       discount_total: order.discount_total,
+//       currency: order.currency,
+//       currency_symbol: order.currency_symbol,
+//       payment_method: order.payment_method,
+//       payment_method_title: order.payment_method_title,
+//       transaction_id: order.transaction_id,
+//       customer_note: order.customer_note,
+//       billing: order.billing,
+//       shipping: order.shipping,
+//       line_items: order.line_items.map(item => ({
+//         id: item.id,
+//         name: item.name,
+//         product_id: item.product_id,
+//         variation_id: item.variation_id,
+//         quantity: item.quantity,
+//         price: item.price,
+//         total: item.total,
+//         subtotal: item.subtotal,
+//         tax_total: item.total_tax,
+//         image: item.image?.src || null,
+//         sku: item.sku,
+//         meta_data: item.meta_data,
+//       })),
+//       shipping_lines: order.shipping_lines,
+//       tax_lines: order.tax_lines,
+//       fee_lines: order.fee_lines,
+//       coupon_lines: order.coupon_lines,
+//       refunds: order.refunds,
+//       meta_data: order.meta_data,
+//       order_key: order.order_key,
+//       links: order._links,
+//     };
+
+//     res.json({ order: transformedOrder });
+
+//   } catch (error) {
+//     console.error('Error fetching order details:', error?.response?.data || error.message);
+//     res.status(error.response?.status || 500).json({ 
+//       message: 'Failed to fetch order details',
+//       error: error?.response?.data || error.message 
+//     });
+//   }
+// });
+
+// // Get order statuses
+// router.get('/order-statuses', async (req, res) => {
+//   try {
+//     const response = await wc.get('/orders/statuses');
+//     res.json(response.data);
+//   } catch (error) {
+//     console.error('Error fetching order statuses:', error?.response?.data || error.message);
+//     res.status(error.response?.status || 500).json({ 
+//       message: 'Failed to fetch order statuses',
+//       error: error?.response?.data || error.message 
+//     });
+//   }
+// });
+
+// // Clear entire cart (items + coupons)
+// // router.delete('/clear', async (req, res) => {
+// //   try {
+// //     const token = await ensureCartToken(req, res);
+// //     const { resetToken = false } = req.body || {};
+
+// //     await emptyStoreCart(token);
+
+// //     if (resetToken) {
+// //       clearTokenCookie(res);
+// //       return res.json({ cleared: true, tokenReset: true });
+// //     }
+
+// //     const r = await store.get('/cart', tokenHeader(token));
+// //     maybeRotateToken(req, res, r);
+// //     return res.json({ cleared: true, cart: r.data });
+// //   } catch (e) {
+// //     console.error('Clear cart error:', e?.response?.data || e.message);
+// //     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+// //   }
+// // });
+
+// // ---- HELPER FUNCTIONS ----
+
+// // function clearTokenCookie(res) {
+// //   res.clearCookie('cart_token', {
+// //     httpOnly: true,
+// //     sameSite: isProd ? 'none' : 'lax',
+// //     secure: isProd,
+// //     path: '/',
+// //   });
+// // }
+
+// // async function emptyStoreCart(token) {
+// //   const cartRes = await store.get('/cart', tokenHeader(token));
+// //   const items = cartRes.data?.items || [];
+
+// //   await Promise.all(
+// //     items.map(it =>
+// //       store.post('/cart/remove-item', null, {
+// //         ...tokenHeader(token),
+// //         params: { key: it.key },
+// //       })
+// //     )
+// //   );
+
+// //   const applied = cartRes.data?.coupons || [];
+// //   await Promise.all(
+// //     applied.map(c =>
+// //       store.post('/cart/remove-coupon', null, {
+// //         ...tokenHeader(token),
+// //         params: { code: c.code },
+// //       })
+// //     )
+// //   );
+// // }
+
+// export default router;

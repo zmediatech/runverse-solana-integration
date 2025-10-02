@@ -6,7 +6,6 @@ dotenv.config();
 
 const WooCommerceRestApi = WooCommerceRestApiPkg.default || WooCommerceRestApiPkg;
 
-
 const api = new WooCommerceRestApi({
   url: process.env.WORDPRESS_SITE_URL, 
   consumerKey: process.env.WC_CONSUMER_KEY,
@@ -117,7 +116,6 @@ export async function getProductsFromWooCommerce(queryParams) {
   }
 }
 
-
 /**
  * NEW: Categories with pagination/filters.
  * Mirrors the { items, meta } shape used by getProductsFromWooCommerce.
@@ -178,7 +176,6 @@ export async function getCategoryById(id) {
     throw error;
   }
 }
-
 
 // ...top of file already has: import axios from 'axios'; dotenv.config(); etc.
 

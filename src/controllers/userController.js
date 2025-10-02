@@ -2261,4 +2261,3 @@ export async function sendTestNotificationToAll(req, res) {
     return res.status(500).json({ error: 'Failed to send notifications to all users' });
   }
 }
-

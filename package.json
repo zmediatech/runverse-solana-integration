@@ -13,6 +13,7 @@
   "license": "ISC",
   "dependencies": {
     "@google-cloud/storage": "^7.16.0",
+    "@upstash/redis": "^1.35.4",
     "@vendia/serverless-express": "^4.12.6",
     "@woocommerce/woocommerce-rest-api": "^1.0.1",
     "axios": "^1.9.0",

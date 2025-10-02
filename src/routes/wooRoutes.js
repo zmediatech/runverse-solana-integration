@@ -1,8 +1,6 @@
 import express from 'express';
 import { getAllProducts, getAllVendors, getVendorById, getProductsFromWooCommerce, getCategoriesFromWooCommerce, getProductReviewsFromStore } from '../utils/woocommerce.js';   
 
-
-
 const router = express.Router();
 
 router.get('/get-products', async (req, res) => {
@@ -173,6 +171,5 @@ router.get('/reviews', async (req, res) => {
     return res.status(500).json({ error: 'Failed to fetch reviews' });
   }
 });
-
 
 export default router;
