@@ -722,7 +722,7 @@ export async function loginUser(req, res) {
 // };
 
 // LOGOUT USER
-const jwt = require('jsonwebtoken'); // Install this package using 'npm install jsonwebtoken'
+// const jwt = require('jsonwebtoken'); // Install this package using 'npm install jsonwebtoken'
 
 export const oauthLogin = async (req, res) => {
   const { idToken, provider } = req.body;
