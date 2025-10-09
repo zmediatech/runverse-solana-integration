@@ -20,7 +20,12 @@ import {
   disableUserProfile,
   sendTestNotification,
   sendTestNotificationToAll,
-  scanQRAndClaimReward
+  scanQRAndClaimReward,
+  requestPasswordResetOTP,
+  verifyPasswordResetOTP,
+  resetPasswordWithOTP,
+  resendPasswordResetOTP,
+  cleanupExpiredOTPs
 } from '../controllers/userController.js';
 
 const router = Router();
@@ -45,6 +50,12 @@ router.delete('/disable-profile/:uid', disableUserProfile); // Route for disabli
 router.post('/send-test-notification', sendTestNotification); // Route for sending test notification
 router.post('/send-test-notification-all', sendTestNotificationToAll); // Route for sending test notification to all users
 
+router.post('/password-reset/request-otp', requestPasswordResetOTP);
+router.post('/password-reset/verify-otp', verifyPasswordResetOTP);
+router.post('/password-reset/reset-password', resetPasswordWithOTP);
+router.post('/password-reset/resend-otp', resendPasswordResetOTP);
+
+router.post('/password-reset/cleanup-expired', cleanupExpiredOTPs);
 
 // Commented out routes moved to the end
 // router.put('/update', verifyToken, updateUser); // Commented out token verification

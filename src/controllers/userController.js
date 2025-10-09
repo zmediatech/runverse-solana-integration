@@ -25,6 +25,10 @@ import Spinner from '../models/Spinner.js';
 
 dotenv.config();
 
+function generateOTP() {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
   port: parseInt(process.env.SMTP_PORT),  // Convert port to integer
@@ -34,6 +38,392 @@ const transporter = nodemailer.createTransport({
     pass: process.env.EMAIL_PASS,
   },
 });
+
+// STEP 1: REQUEST OTP - Send OTP to user's email
+export async function requestPasswordResetOTP(req, res) {
+  const { email } = req.body;
+
+  if (!email) {
+    console.log("Email not provided in the request");
+    return res.status(400).json({ error: "Email is required" });
+  }
+
+  try {
+    // Check if user with the email exists
+    console.log(`Checking if user with email ${email} exists`);
+    await admin.auth().getUserByEmail(email);
+    console.log(`User with email ${email} found`);
+  } catch (error) {
+    if (error.code === 'auth/user-not-found') {
+      console.log(`User with email ${email} does not exist`);
+      return res.status(404).json({ error: "User with this email does not exist" });
+    }
+    console.error(`Error fetching user by email: ${error.message}`);
+    return res.status(500).json({ error: "Internal server error" });
+  }
+
+  try {
+    // Generate OTP
+    const otp = generateOTP();
+    const expiresAt = Date.now() + 10 * 60 * 1000; // OTP expires in 10 minutes
+
+    // Store OTP in Firestore
+    const db = admin.firestore();
+    await db.collection('password_reset_otps').doc(email).set({
+      otp,
+      expiresAt: admin.firestore.Timestamp.fromMillis(expiresAt),
+      verified: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    console.log(`OTP generated and stored in Firestore for ${email}: ${otp}`);
+
+    // Send OTP via email
+    const mailOptions = {
+      from: `Runverse <${process.env.EMAIL_USER}>`,
+      to: email,
+      subject: "Password Reset OTP - Runverse",
+      html: `
+      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto;">
+        <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+          <h1 style="color: #fff; margin: 0; font-size: 28px;">Runverse</h1>
+        </div>
+        
+        <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 10px 10px;">
+          <h2 style="color: #667eea; margin-top: 0;">Password Reset Request</h2>
+          <p>Dear User,</p>
+          <p>We received a request to reset your password for your Runverse account. Use the OTP below to verify your identity:</p>
+          
+          <div style="background: #fff; border: 2px dashed #667eea; border-radius: 8px; padding: 20px; text-align: center; margin: 25px 0;">
+            <p style="margin: 0; color: #666; font-size: 14px;">Your OTP Code</p>
+            <h1 style="margin: 10px 0; color: #667eea; font-size: 42px; letter-spacing: 8px; font-family: 'Courier New', monospace;">${otp}</h1>
+            <p style="margin: 0; color: #999; font-size: 12px;">Valid for 10 minutes</p>
+          </div>
+
+          <div style="background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 4px;">
+            <p style="margin: 0; color: #856404;"><strong>⚠️ Security Notice:</strong></p>
+            <ul style="margin: 10px 0; padding-left: 20px; color: #856404;">
+              <li>Never share this OTP with anyone</li>
+              <li>Runverse staff will never ask for your OTP</li>
+              <li>This OTP expires in 10 minutes</li>
+            </ul>
+          </div>
+
+          <p>If you didn't request a password reset, please ignore this email and ensure your account is secure.</p>
+          
+          <hr style="border: none; height: 1px; background: #ddd; margin: 25px 0;">
+          
+          <p style="color: #666; font-size: 13px; margin: 0;">
+            Need help? Contact us at <a href="mailto:${process.env.EMAIL_USER}" style="color: #667eea;">${process.env.EMAIL_USER}</a>
+          </p>
+        </div>
+        
+        <div style="text-align: center; padding: 20px; color: #999; font-size: 12px;">
+          <p>© ${new Date().getFullYear()} Runverse. All rights reserved.</p>
+        </div>
+      </div>
+      `,
+    };
+
+    await transporter.sendMail(mailOptions);
+    console.log(`OTP email sent successfully to ${email}`);
+
+    return res.status(200).json({
+      status: 'success',
+      message: "OTP sent successfully to your email",
+      expiresIn: 600 // seconds
+    });
+  } catch (err) {
+    console.error(`Error sending OTP: ${err.message}`);
+    return res.status(500).json({ error: "Failed to send OTP" });
+  }
+}
+
+// STEP 2: VERIFY OTP - Validate the OTP entered by user
+export async function verifyPasswordResetOTP(req, res) {
+  const { email, otp } = req.body;
+
+  if (!email || !otp) {
+    return res.status(400).json({ error: "Email and OTP are required" });
+  }
+
+  try {
+    // Get OTP document from Firestore
+    const db = admin.firestore();
+    const otpDoc = await db.collection('password_reset_otps').doc(email).get();
+
+    if (!otpDoc.exists) {
+      return res.status(400).json({ 
+        error: "No OTP found for this email. Please request a new OTP",
+        code: "OTP_NOT_FOUND"
+      });
+    }
+
+    const stored = otpDoc.data();
+    const expiresAtMillis = stored.expiresAt.toMillis();
+
+    // Check if OTP has expired
+    if (Date.now() > expiresAtMillis) {
+      await db.collection('password_reset_otps').doc(email).delete();
+      return res.status(400).json({ 
+        error: "OTP has expired. Please request a new OTP",
+        code: "OTP_EXPIRED"
+      });
+    }
+
+    // Verify OTP
+    if (stored.otp !== otp.trim()) {
+      return res.status(400).json({ 
+        error: "Invalid OTP. Please check and try again",
+        code: "INVALID_OTP"
+      });
+    }
+
+    // OTP is valid - mark as verified in Firestore
+    await db.collection('password_reset_otps').doc(email).update({ 
+      verified: true,
+      verifiedAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+
+    console.log(`OTP verified successfully for ${email}`);
+
+    return res.status(200).json({
+      status: 'success',
+      message: "OTP verified successfully. You can now reset your password",
+      verified: true
+    });
+  } catch (err) {
+    console.error(`Error verifying OTP: ${err.message}`);
+    return res.status(500).json({ error: "Failed to verify OTP" });
+  }
+}
+
+// STEP 3: RESET PASSWORD - Change password after OTP verification
+export async function resetPasswordWithOTP(req, res) {
+  const { email, otp, newPassword } = req.body;
+
+  if (!email || !otp || !newPassword) {
+    return res.status(400).json({ error: "Email, OTP, and new password are required" });
+  }
+
+  // Validate password strength
+  if (newPassword.length < 6) {
+    return res.status(400).json({ 
+      error: "Password must be at least 6 characters long",
+      code: "WEAK_PASSWORD"
+    });
+  }
+
+  try {
+    // Verify OTP one more time from Firestore
+    const db = admin.firestore();
+    const otpDoc = await db.collection('password_reset_otps').doc(email).get();
+
+    if (!otpDoc.exists) {
+      return res.status(400).json({ 
+        error: "No OTP found. Please request a new OTP",
+        code: "OTP_NOT_FOUND"
+      });
+    }
+
+    const stored = otpDoc.data();
+    const expiresAtMillis = stored.expiresAt.toMillis();
+
+    if (Date.now() > expiresAtMillis) {
+      await db.collection('password_reset_otps').doc(email).delete();
+      return res.status(400).json({ 
+        error: "OTP has expired. Please request a new OTP",
+        code: "OTP_EXPIRED"
+      });
+    }
+
+    if (stored.otp !== otp.trim()) {
+      return res.status(400).json({ 
+        error: "Invalid OTP",
+        code: "INVALID_OTP"
+      });
+    }
+
+    if (!stored.verified) {
+      return res.status(400).json({ 
+        error: "OTP not verified. Please verify OTP first",
+        code: "OTP_NOT_VERIFIED"
+      });
+    }
+
+    // Get user by email
+    const userRecord = await admin.auth().getUserByEmail(email);
+    const uid = userRecord.uid;
+
+    // Update password in Firebase Auth
+    await admin.auth().updateUser(uid, { password: newPassword });
+    console.log(`Password updated successfully for ${email}`);
+
+    // Delete OTP from Firestore after successful password reset
+    await db.collection('password_reset_otps').doc(email).delete();
+    console.log(`OTP deleted from Firestore for ${email}`);
+
+    // Send confirmation notification
+    try {
+      const userDoc = await db.collection('users').doc(uid).get();
+      
+      if (userDoc.exists) {
+        const fcmToken = userDoc.data().fcmToken;
+        if (fcmToken) {
+          await sendPushNotification(
+            fcmToken, 
+            'Password Changed Successfully', 
+            'Your Runverse password has been reset successfully!'
+          );
+        }
+      }
+    } catch (notificationError) {
+      console.error('Error sending notification:', notificationError);
+      // Don't fail the request if notification fails
+    }
+
+    // Send confirmation email
+    try {
+      const mailOptions = {
+        from: `Runverse <${process.env.EMAIL_USER}>`,
+        to: email,
+        subject: 'Password Changed Successfully - Runverse',
+        html: `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto;">
+          <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+            <h1 style="color: #fff; margin: 0; font-size: 28px;">Runverse</h1>
+          </div>
+          
+          <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 10px 10px;">
+            <div style="text-align: center; margin-bottom: 20px;">
+              <div style="display: inline-block; background: #d4edda; border-radius: 50%; padding: 15px;">
+                <span style="color: #155724; font-size: 40px;">✓</span>
+              </div>
+            </div>
+            
+            <h2 style="color: #667eea; text-align: center; margin-top: 0;">Password Changed Successfully!</h2>
+            <p>Dear User,</p>
+            <p>Your Runverse account password has been successfully reset.</p>
+            
+            <div style="background: #fff; border-left: 4px solid #28a745; padding: 15px; margin: 20px 0; border-radius: 4px;">
+              <p style="margin: 0; color: #155724;"><strong>✓ What's next?</strong></p>
+              <ul style="margin: 10px 0; padding-left: 20px; color: #155724;">
+                <li>You can now log in with your new password</li>
+                <li>Keep your password safe and secure</li>
+                <li>Never share your password with anyone</li>
+              </ul>
+            </div>
+
+            <div style="background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 4px;">
+              <p style="margin: 0; color: #856404;"><strong>⚠️ Didn't make this change?</strong></p>
+              <p style="margin: 10px 0; color: #856404;">
+                If you did not request this password change, please contact our support team immediately at 
+                <a href="mailto:${process.env.EMAIL_USER}" style="color: #667eea;">${process.env.EMAIL_USER}</a>
+              </p>
+            </div>
+            
+            <hr style="border: none; height: 1px; background: #ddd; margin: 25px 0;">
+            
+            <p style="color: #666; font-size: 13px; margin: 0;">
+              Need help? Contact us at <a href="mailto:${process.env.EMAIL_USER}" style="color: #667eea;">${process.env.EMAIL_USER}</a>
+            </p>
+          </div>
+          
+          <div style="text-align: center; padding: 20px; color: #999; font-size: 12px;">
+            <p>© ${new Date().getFullYear()} Runverse. All rights reserved.</p>
+          </div>
+        </div>
+        `,
+      };
+
+      await transporter.sendMail(mailOptions);
+      console.log(`Password reset confirmation email sent to ${email}`);
+    } catch (emailError) {
+      console.error('Error sending confirmation email:', emailError);
+      // Don't fail the request if email fails
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Password reset successfully. You can now login with your new password',
+    });
+  } catch (err) {
+    console.error(`Error resetting password: ${err.message}`);
+    
+    if (err.code === 'auth/user-not-found') {
+      return res.status(404).json({ error: "User not found" });
+    }
+    
+    return res.status(500).json({ error: "Failed to reset password" });
+  }
+}
+
+// OPTIONAL: Resend OTP if user didn't receive it
+export async function resendPasswordResetOTP(req, res) {
+  const { email } = req.body;
+
+  if (!email) {
+    return res.status(400).json({ error: "Email is required" });
+  }
+
+  try {
+    // Check if there's an existing non-expired OTP in Firestore
+    const db = admin.firestore();
+    const otpDoc = await db.collection('password_reset_otps').doc(email).get();
+    
+    // If OTP exists and not expired, inform user
+    if (otpDoc.exists) {
+      const existing = otpDoc.data();
+      const expiresAtMillis = existing.expiresAt.toMillis();
+      
+      if (Date.now() < expiresAtMillis) {
+        const remainingTime = Math.ceil((expiresAtMillis - Date.now()) / 1000);
+        return res.status(429).json({ 
+          error: `Please wait ${remainingTime} seconds before requesting a new OTP`,
+          code: "TOO_MANY_REQUESTS",
+          remainingTime
+        });
+      }
+    }
+
+    // Delete old OTP and proceed with new one
+    if (otpDoc.exists) {
+      await db.collection('password_reset_otps').doc(email).delete();
+    }
+    
+    // Call the request OTP function
+    return requestPasswordResetOTP(req, res);
+  } catch (err) {
+    console.error(`Error resending OTP: ${err.message}`);
+    return res.status(500).json({ error: "Failed to resend OTP" });
+  }
+}
+
+// CLEANUP FUNCTION: Remove expired OTPs from Firestore
+// This can be run as a scheduled Cloud Function or cron job
+export async function cleanupExpiredOTPs() {
+  try {
+    const db = admin.firestore();
+    const now = admin.firestore.Timestamp.now();
+    
+    const expiredOTPs = await db.collection('password_reset_otps')
+      .where('expiresAt', '<', now)
+      .get();
+    
+    const batch = db.batch();
+    expiredOTPs.forEach(doc => {
+      batch.delete(doc.ref);
+    });
+    
+    await batch.commit();
+    console.log(`Cleaned up ${expiredOTPs.size} expired OTPs`);
+    
+    return { deleted: expiredOTPs.size };
+  } catch (error) {
+    console.error('Error cleaning up expired OTPs:', error);
+    throw error;
+  }
+}
 
 // GENERATE LOGIN TOKEN FOR WOOCOMMERCE
 export async function generateLoginToken(req, res) {
