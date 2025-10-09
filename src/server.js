@@ -27,6 +27,7 @@ import blockchainRoutes from './routes/blockchainRoutes.js';
 import adRoutes from './routes/adRoutes.js';
 import luckyDrawRoutes from './routes/luckyDrawRoutes.js';
 import cartRoutes from './routes/cartRoutes.js';
+import { startOTPCleanupJob } from './jobs/otpCleanup.js';
 
 const app = express();
 
@@ -140,6 +141,7 @@ if (process.env.NODE_ENV !== 'production') {
     console.log(`🚀 Server running on port ${PORT}`);
     console.log(`🌐 CORS allowed origins:`, ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : ['localhost (development)']);
   });
+  startOTPCleanupJob();
 }
 
 export default app;
