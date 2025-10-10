@@ -593,6 +593,7 @@ export async function verifyWooToken(req, res) {
 //     return res.status(500).json({ error: err.message });
 //   }
 // }
+
 export async function registerUser(req, res) {
   const db = admin.firestore();
   let { email, password, name, fcmToken } = req.body; // Added fcmToken to destructuring
@@ -811,6 +812,176 @@ export async function registerUser(req, res) {
 //   }
 // }
 
+// export async function loginUser(req, res) {
+//   let { email, password, fcmToken } = req.body;
+
+//   if (!email || !password) {
+//     return res.status(400).json({ error: 'Email and password are required' });
+//   }
+
+//   try {
+//     const response = await axios.post(
+//       `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${process.env.FB_API_KEY}`,
+//       {
+//         email,
+//         password,
+//         returnSecureToken: true,
+//       }
+//     );
+
+//     const { idToken, refreshToken, localId } = response.data;
+//     const db = admin.firestore(); // Initialize Firestore here
+
+//     // --- Token Allocation (Login Reward) ---
+//     try {
+//       const result = await allocateTokensToUser(
+//         localId,          // User's UID
+//         'login',          // Category
+//         'Login reward',   // Reason
+//         {}                // Metadata (empty for login)
+//       );
+//       console.log(result.message);
+//     } catch (tokenError) {
+//       console.error('Token allocation failed:', tokenError);
+//       // Decide if you want to return an error here or continue with login.
+//       // For now, it just logs and proceeds with login success.
+//     }
+
+//     // --- Check and Create WooCommerce Customer ID if missing ---
+//     let userDoc = await db.collection('users').doc(localId).get();
+//     let wooCustomerId = userDoc.exists ? userDoc.data().wooCustomerId : null;
+
+//     if (!wooCustomerId) {
+//       console.log(`WooCommerce ID missing for user ${localId}. Attempting to create.`);
+//       try {
+//         // Fetch user details from Firebase Auth to get displayName for WooCommerce
+//         const authUserRecord = await admin.auth().getUser(localId);
+//         const name = authUserRecord.displayName || '';
+//         const [firstName, ...lastParts] = name.trim().split(' ');
+//         const lastName = lastParts.length ? lastParts.join(' ') : '';
+//         const username = authUserRecord.email.split('@')[0]; // Use part of email as username
+
+//         wooCustomerId = await createWooCommerceCustomer(authUserRecord.email, firstName, lastName, username);
+
+//         // Update Firestore with the new wooCustomerId
+//         await db.collection('users').doc(localId).update({ wooCustomerId });
+//         console.log(`WooCommerce ID created and updated for user ${localId}: ${wooCustomerId}`);
+//       } catch (wooError) {
+//         console.error('Error creating WooCommerce customer during login:', wooError.message);
+//         // Log the error but allow login to proceed.
+//         // You might want to notify an admin or have a retry mechanism.
+//       }
+//     } else {
+//       console.log(`WooCommerce ID already exists for user ${localId}: ${wooCustomerId}`);
+//     }
+
+
+//     // --- FCM Token Update and Notification ---
+//     try {
+//       const usersRef = db.collection('users').doc(localId);
+
+//       // (Re)read user doc to have latest
+//       let userDoc = await usersRef.get();
+//       let notificationTokenToSend = fcmToken || ''; // Initialize with provided fcmToken
+
+//       if (fcmToken) {
+//         // Update FCM token in Firestore if provided in the request
+//         // await db.collection('users').doc(localId).update({ fcmToken });
+//         await usersRef.set({ fcmToken }, { merge: true });
+//       } else {
+//         // If no fcmToken in the request, try to fetch it from Firestore
+//         // Re-fetch userDoc if it was not found or if we need the latest data after wooCustomerId update
+//         if (!userDoc.exists) userDoc = await usersRef.get();
+//         if (userDoc.exists) {
+//           notificationTokenToSend = userDoc.data().fcmToken || '';
+//         }
+//       }
+
+//       // Send notification if a valid fcmToken is available
+//       if (notificationTokenToSend) {
+//         await sendPushNotification(
+//           notificationTokenToSend,
+//           'Login Successful',
+//           'Welcome back to Runverse!',
+//           '/app/home' // optional: where to go on click
+//         );
+//       } else {
+//         console.log('No FCM token found or provided for sending login notification.');
+//       }
+//     } catch (error) {
+//       console.error('Error handling FCM token or sending notification:', error);
+//       // This error usually shouldn't prevent login success unless critical
+//     }
+
+//     return res.status(200).json({
+//       message: 'Login successful',
+//       uid: localId,
+//       idToken,
+//       refreshToken,
+//       wooCustomerId, // Include wooCustomerId in the response
+//     });
+//   } catch (err) {
+//     console.error('Login error:', err.response?.data || err.message);
+
+//     const firebaseErrorCode = err.response?.data?.error?.message;
+
+//     switch (firebaseErrorCode) {
+//       case 'EMAIL_NOT_FOUND':
+//         return res.status(401).json({
+//           error: 'Profile does not exist. Please check your email or register.',
+//           code: 'EMAIL_NOT_FOUND'
+//         });
+//       case 'INVALID_PASSWORD':
+//         return res.status(401).json({
+//           error: 'Wrong credentials. Please check your password.',
+//           code: 'INVALID_PASSWORD'
+//         });
+//       case 'USER_DISABLED':
+//         // Send email notification to the user about their disabled account
+//         try {
+//           const mailOptions = {
+//             from: process.env.EMAIL_USER,
+//             to: email, // Send email to the user who tried to log in
+//             subject: 'Account Disabled - Runverse',
+//             html: `
+//             <div style="font-family: Arial, sans-serif; color: #333;">
+//               <h2>Your Runverse Account Has Been Disabled</h2>
+//               <p>Dear User,</p>
+//               <p>We regret to inform you that your account associated with the email address <strong>${email}</strong> has been disabled.</p>
+//               <p>If you believe this is an error or would like to reactivate your account, please contact our support team for assistance.</p>
+//               <p>Best regards,<br><strong>The Runverse Team</strong></p>
+//             </div>
+//             `,
+//           };
+//           await transporter.sendMail(mailOptions);
+//           console.log(`Disabled account email sent to ${email}`);
+//         } catch (mailError) {
+//           console.error('Error sending disabled account email:', mailError.message);
+//           // Log the error but continue to send the API response
+//         }
+//         return res.status(403).json({
+//           error: 'Your account has been disabled. Please contact support.',
+//           code: 'USER_DISABLED'
+//         });
+//       case 'TOO_MANY_ATTEMPTS_TRY_LATER':
+//         return res.status(429).json({
+//           error: 'Too many failed login attempts. Please try again later.',
+//           code: 'TOO_MANY_ATTEMPTS_TRY_LATER'
+//         });
+//       case 'INVALID_EMAIL':
+//         return res.status(400).json({
+//           error: 'Invalid email format.',
+//           code: 'INVALID_EMAIL'
+//         });
+//       default:
+//         return res.status(401).json({
+//           error: firebaseErrorCode || 'An unexpected error occurred during login. Please try again.',
+//           code: firebaseErrorCode || 'UNEXPECTED_ERROR'
+//         });
+//     }
+//   }
+// }
+
 export async function loginUser(req, res) {
   let { email, password, fcmToken } = req.body;
 
@@ -831,19 +1002,46 @@ export async function loginUser(req, res) {
     const { idToken, refreshToken, localId } = response.data;
     const db = admin.firestore(); // Initialize Firestore here
 
-    // --- Token Allocation (Login Reward) ---
+    // --- Check if wallet exists, create if missing ---
+    let walletExists = true;
     try {
-      const result = await allocateTokensToUser(
-        localId,          // User's UID
-        'login',          // Category
-        'Login reward',   // Reason
-        {}                // Metadata (empty for login)
-      );
-      console.log(result.message);
-    } catch (tokenError) {
-      console.error('Token allocation failed:', tokenError);
-      // Decide if you want to return an error here or continue with login.
-      // For now, it just logs and proceeds with login success.
+      // Import and check if wallet exists
+      const { getWalletByUserId } = await import('./walletController.js');
+      await getWalletByUserId(localId);
+      console.log(`✅ Wallet exists for user ${localId}`);
+    } catch (walletCheckError) {
+      if (walletCheckError.message === 'Wallet not found') {
+        console.log(`⚠️ Wallet missing for user ${localId}. Creating now...`);
+        try {
+          await createWallet(localId);
+          console.log(`✅ Wallet created successfully for user ${localId}`);
+          walletExists = true;
+        } catch (walletCreateError) {
+          console.error('❌ Failed to create wallet:', walletCreateError.message);
+          walletExists = false;
+        }
+      } else {
+        console.error('❌ Error checking wallet:', walletCheckError.message);
+        walletExists = false;
+      }
+    }
+
+    // --- Token Allocation (Login Reward) - only if wallet exists ---
+    if (walletExists) {
+      try {
+        const result = await allocateTokensToUser(
+          localId,          // User's UID
+          'login',          // Category
+          'Login reward',   // Reason
+          {}                // Metadata (empty for login)
+        );
+        console.log(`✅ ${result.message}`);
+      } catch (tokenError) {
+        console.error('❌ Token allocation failed:', tokenError.message);
+        // Log but continue with login
+      }
+    } else {
+      console.warn(`⚠️ Skipping token allocation for user ${localId} - wallet issue`);
     }
 
     // --- Check and Create WooCommerce Customer ID if missing ---
@@ -864,16 +1062,14 @@ export async function loginUser(req, res) {
 
         // Update Firestore with the new wooCustomerId
         await db.collection('users').doc(localId).update({ wooCustomerId });
-        console.log(`WooCommerce ID created and updated for user ${localId}: ${wooCustomerId}`);
+        console.log(`✅ WooCommerce ID created and updated for user ${localId}: ${wooCustomerId}`);
       } catch (wooError) {
-        console.error('Error creating WooCommerce customer during login:', wooError.message);
+        console.error('❌ Error creating WooCommerce customer during login:', wooError.message);
         // Log the error but allow login to proceed.
-        // You might want to notify an admin or have a retry mechanism.
       }
     } else {
       console.log(`WooCommerce ID already exists for user ${localId}: ${wooCustomerId}`);
     }
-
 
     // --- FCM Token Update and Notification ---
     try {
@@ -885,11 +1081,9 @@ export async function loginUser(req, res) {
 
       if (fcmToken) {
         // Update FCM token in Firestore if provided in the request
-        // await db.collection('users').doc(localId).update({ fcmToken });
         await usersRef.set({ fcmToken }, { merge: true });
       } else {
         // If no fcmToken in the request, try to fetch it from Firestore
-        // Re-fetch userDoc if it was not found or if we need the latest data after wooCustomerId update
         if (!userDoc.exists) userDoc = await usersRef.get();
         if (userDoc.exists) {
           notificationTokenToSend = userDoc.data().fcmToken || '';
@@ -935,11 +1129,16 @@ export async function loginUser(req, res) {
           error: 'Wrong credentials. Please check your password.',
           code: 'INVALID_PASSWORD'
         });
+      case 'INVALID_LOGIN_CREDENTIALS':
+        return res.status(401).json({
+          error: 'Invalid login credentials. Please check your email and password.',
+          code: 'INVALID_LOGIN_CREDENTIALS'
+        });
       case 'USER_DISABLED':
         // Send email notification to the user about their disabled account
         try {
           const mailOptions = {
-            from: process.env.EMAIL_USER,
+            from: `Runverse <${process.env.EMAIL_USER}>`,
             to: email, // Send email to the user who tried to log in
             subject: 'Account Disabled - Runverse',
             html: `
@@ -980,6 +1179,377 @@ export async function loginUser(req, res) {
     }
   }
 }
+
+export const oauthLogin = async (req, res) => {
+  const { idToken, provider } = req.body;
+
+  if (!idToken || !provider) {
+    return res.status(400).json({ 
+      error: "ID Token and provider are required",
+      code: "MISSING_CREDENTIALS"
+    });
+  }
+
+  try {
+    // Pick correct token key for Firebase
+    const tokenKey = provider === "facebook.com" ? "access_token" : "id_token";
+
+    let response;
+    let userData = {};
+    let email = '';
+    let displayName = '';
+    let photoUrl = '';
+    let localId = '';
+
+    if (provider === "apple.com") {
+      // Apple Sign-In handling
+      const decodedToken = jwt.decode(idToken, { complete: true });
+
+      if (!decodedToken) {
+        return res.status(401).json({ 
+          error: "Invalid Apple ID token. Please try again.",
+          code: "INVALID_APPLE_TOKEN"
+        });
+      }
+
+      // Extract user information from the Apple idToken
+      localId = decodedToken.payload.sub;
+      email = decodedToken.payload.email;
+      displayName = decodedToken.payload.name || '';
+      photoUrl = '';
+
+      userData = {
+        id: localId,
+        email: email,
+        name: displayName,
+        picture: photoUrl
+      };
+
+      response = { 
+        data: { 
+          idToken: idToken, 
+          localId: localId, 
+          email: email, 
+          displayName: displayName, 
+          photoUrl: photoUrl,
+          refreshToken: '' // Apple doesn't provide refresh token in this flow
+        } 
+      };
+
+    } else {
+      // For Google and Facebook login
+      try {
+        response = await axios.post(
+          `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${process.env.FB_API_KEY}`,
+          {
+            postBody: `${tokenKey}=${idToken}&providerId=${provider}`,
+            requestUri: req.get("origin") || "http://localhost",
+            returnSecureToken: true,
+            returnIdpCredential: true,
+          }
+        );
+      } catch (authError) {
+        // Handle Firebase Identity Platform errors
+        const errorCode = authError.response?.data?.error?.message;
+        
+        if (errorCode === 'FEDERATED_USER_ID_ALREADY_LINKED') {
+          return res.status(409).json({
+            error: "This account is already linked to another user. Please try a different sign-in method.",
+            code: "ACCOUNT_ALREADY_LINKED"
+          });
+        }
+        
+        if (errorCode === 'EMAIL_EXISTS') {
+          return res.status(409).json({
+            error: "An account with this email already exists. Please use a different sign-in method or reset your password.",
+            code: "EMAIL_ALREADY_EXISTS"
+          });
+        }
+
+        // Re-throw to be caught by outer catch block
+        throw authError;
+      }
+    }
+
+    const {
+      idToken: firebaseToken,
+      refreshToken,
+      localId: responseLocalId,
+      email: responseEmail,
+      displayName: responseDisplayName,
+      photoUrl: responsePhotoUrl,
+    } = response.data;
+
+    // Use response data or previously extracted data
+    localId = localId || responseLocalId;
+    email = email || responseEmail;
+    displayName = displayName || responseDisplayName;
+    photoUrl = photoUrl || responsePhotoUrl;
+
+    // Validate email exists
+    if (!email) {
+      return res.status(400).json({
+        error: "Email not provided by OAuth provider. Please ensure you've granted email permission.",
+        code: "EMAIL_NOT_PROVIDED"
+      });
+    }
+
+    const db = admin.firestore();
+    
+    // Check if email is already registered with a different provider
+    try {
+      const existingUser = await admin.auth().getUserByEmail(email);
+      
+      // If user exists but with different provider
+      if (existingUser.uid !== localId) {
+        const existingProviders = existingUser.providerData.map(p => p.providerId);
+        const providerNames = {
+          'google.com': 'Google',
+          'facebook.com': 'Facebook',
+          'apple.com': 'Apple',
+          'password': 'Email/Password'
+        };
+        
+        const providerList = existingProviders
+          .map(p => providerNames[p] || p)
+          .join(', ');
+        
+        return res.status(409).json({
+          error: `This email is already registered using ${providerList}. Please sign in with that method instead.`,
+          code: "DIFFERENT_SIGNIN_METHOD",
+          existingProviders: existingProviders
+        });
+      }
+    } catch (userCheckError) {
+      // User doesn't exist yet, which is fine for new registrations
+      if (userCheckError.code !== 'auth/user-not-found') {
+        console.error('Error checking existing user:', userCheckError);
+      }
+    }
+
+    const userRef = db.collection("users").doc(localId);
+    const userDoc = await userRef.get();
+
+    let wooCustomerId;
+
+    if (!userDoc.exists) {
+      // New user — create WooCommerce customer
+      const [firstName, ...lastParts] = (displayName || "").trim().split(" ");
+      const lastName = lastParts.length ? lastParts.join(" ") : "";
+
+      try {
+        wooCustomerId = await createWooCommerceCustomer(
+          email,
+          firstName,
+          lastName,
+          email.split("@")[0]
+        );
+      } catch (wooError) {
+        console.error("WooCommerce customer creation failed:", wooError.message);
+        // Continue without WooCommerce ID - can be created later
+      }
+
+      const newUserData = {
+        email,
+        name: displayName || email.split('@')[0],
+        picture: photoUrl || '',
+        status: "inactive",
+        paid: false,
+        wooCustomerId: wooCustomerId || null,
+        type: 'free',
+        provider: provider,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        fcmToken: ''
+      };
+
+      // Save user data first
+      await userRef.set(newUserData);
+      console.log(`User document created for ${localId}`);
+
+      // Create wallet for the new user
+      let walletCreated = false;
+      try {
+        await createWallet(localId);
+        walletCreated = true;
+        console.log(`✅ Wallet created successfully for user ${localId}`);
+      } catch (walletError) {
+        console.error('❌ Wallet creation failed:', walletError.message);
+        // Don't continue to token allocation if wallet creation fails
+      }
+
+      // Allocate registration tokens only if wallet was created successfully
+      if (walletCreated) {
+        try {
+          const result = await allocateTokensToUser(
+            localId,
+            "registration",
+            "Registration reward",
+            { provider }
+          );
+          console.log(`✅ ${result.message}`);
+        } catch (tokenError) {
+          console.error("❌ Token allocation failed:", tokenError.message);
+        }
+      } else {
+        console.warn(`⚠️ Skipping token allocation for user ${localId} - wallet creation failed`);
+      }
+
+      // Send push notification if FCM token is available
+      try {
+        const userRecord = await admin.auth().getUser(localId);
+        const fcmToken = userRecord.customClaims?.fcmToken;
+        if (fcmToken) {
+          await sendPushNotification(
+            fcmToken,
+            "Welcome to Runverse!",
+            "Your account has been created successfully. A store account has also been created for you."
+          );
+        }
+      } catch (pushError) {
+        console.error('Push notification error:', pushError.message);
+        // Don't fail registration if push fails
+      }
+
+      // Send welcome email
+      try {
+        const mailOptions = {
+          from: `Runverse <${process.env.EMAIL_USER}>`,
+          to: email,
+          subject: "Welcome to Runverse",
+          html: `
+            <div style="font-family: Arial, sans-serif; color: #333;">
+              <h2>Welcome to Runverse!</h2>
+              <p>Thank you for registering at Runverse using ${provider === 'google.com' ? 'Google' : provider === 'facebook.com' ? 'Facebook' : 'Apple'}. We are excited to have you on board.</p>
+              <p>As part of your registration, a store account has also been created for you. You can explore exclusive products and offers anytime from the app.</p>
+              <br>
+              <p>Best regards,<br><strong>The Runverse Team</strong></p>
+            </div>
+          `,
+        };
+        await transporter.sendMail(mailOptions);
+      } catch (emailError) {
+        console.error('Email sending error:', emailError.message);
+        // Don't fail registration if email fails
+      }
+
+    } else {
+      // Existing user — ensure WooCommerce ID
+      const existingUserData = userDoc.data();
+      wooCustomerId = existingUserData.wooCustomerId;
+
+      // Check if user account is disabled
+      if (existingUserData.status === 'disabled') {
+        return res.status(403).json({
+          error: "Your account has been disabled. Please contact support for assistance.",
+          code: "ACCOUNT_DISABLED"
+        });
+      }
+
+      // Create WooCommerce customer if missing
+      if (!wooCustomerId) {
+        const [firstName, ...lastParts] = (
+          displayName || existingUserData.name || ""
+        )
+          .trim()
+          .split(" ");
+        const lastName = lastParts.length ? lastParts.join(" ") : "";
+
+        try {
+          wooCustomerId = await createWooCommerceCustomer(
+            email,
+            firstName,
+            lastName,
+            email.split("@")[0]
+          );
+          await userRef.update({ wooCustomerId });
+          console.log(`WooCommerce customer created for existing user ${localId}`);
+        } catch (wooError) {
+          console.error("WooCommerce customer creation failed:", wooError.message);
+        }
+      }
+
+      // Allocate login tokens for returning users
+      try {
+        const result = await allocateTokensToUser(
+          localId,
+          "login",
+          "Login reward",
+          { provider }
+        );
+        console.log(result.message);
+      } catch (tokenError) {
+        console.error("Token allocation failed:", tokenError.message);
+      }
+    }
+
+    return res.status(200).json({
+      message: "OAuth login successful",
+      uid: localId,
+      idToken: firebaseToken || idToken,
+      refreshToken: refreshToken || '',
+      wooCustomerId: wooCustomerId || null,
+      isNewUser: !userDoc.exists
+    });
+
+  } catch (err) {
+    console.error("OAuth login error:", err.response?.data || err.message);
+
+    // Handle specific Firebase errors
+    const firebaseError = err.response?.data?.error?.message;
+
+    switch (firebaseError) {
+      case 'INVALID_IDP_RESPONSE':
+        return res.status(401).json({
+          error: "Invalid response from OAuth provider. Please try again.",
+          code: "INVALID_IDP_RESPONSE"
+        });
+
+      case 'USER_DISABLED':
+        return res.status(403).json({
+          error: "Your account has been disabled. Please contact support.",
+          code: "USER_DISABLED"
+        });
+
+      case 'OPERATION_NOT_ALLOWED':
+        return res.status(403).json({
+          error: "This sign-in method is not enabled. Please contact support.",
+          code: "SIGNIN_METHOD_DISABLED"
+        });
+
+      case 'INVALID_ID_TOKEN':
+        return res.status(401).json({
+          error: "Invalid or expired token. Please try signing in again.",
+          code: "INVALID_TOKEN"
+        });
+
+      case 'CREDENTIAL_TOO_OLD_LOGIN_AGAIN':
+        return res.status(401).json({
+          error: "Your session has expired. Please sign in again.",
+          code: "SESSION_EXPIRED"
+        });
+
+      case 'TOKEN_EXPIRED':
+        return res.status(401).json({
+          error: "Token has expired. Please try signing in again.",
+          code: "TOKEN_EXPIRED"
+        });
+
+      case 'INVALID_PROVIDER_ID':
+        return res.status(400).json({
+          error: "Invalid OAuth provider. Supported providers: Google, Facebook, Apple.",
+          code: "INVALID_PROVIDER"
+        });
+
+      default:
+        // Generic error for unknown cases
+        return res.status(500).json({
+          error: "An unexpected error occurred during OAuth login. Please try again.",
+          code: firebaseError || "OAUTH_LOGIN_FAILED",
+          details: process.env.NODE_ENV === 'development' ? err.message : undefined
+        });
+    }
+  }
+};
 
 // OAUTH LOGIN
 // export const oauthLogin = async (req, res) => {
@@ -1114,177 +1684,176 @@ export async function loginUser(req, res) {
 // LOGOUT USER
 // const jwt = require('jsonwebtoken'); // Install this package using 'npm install jsonwebtoken'
 
-export const oauthLogin = async (req, res) => {
-  const { idToken, provider } = req.body;
+// export const oauthLogin = async (req, res) => {
+//   const { idToken, provider } = req.body;
 
-  if (!idToken || !provider) {
-    return res.status(400).json({ error: "ID Token and provider are required" });
-  }
+//   if (!idToken || !provider) {
+//     return res.status(400).json({ error: "ID Token and provider are required" });
+//   }
 
-  try {
-    // Pick correct token key for Firebase
-    const tokenKey = provider === "facebook.com" ? "access_token" : "id_token";
+//   try {
+//     // Pick correct token key for Firebase
+//     const tokenKey = provider === "facebook.com" ? "access_token" : "id_token";
 
-    let response;
-    let userData = {};
+//     let response;
+//     let userData = {};
 
-    if (provider === "apple.com") {
-      // Apple Sign-In handling
-      const decodedToken = jwt.decode(idToken, { complete: true });
+//     if (provider === "apple.com") {
+//       // Apple Sign-In handling
+//       const decodedToken = jwt.decode(idToken, { complete: true });
 
-      if (!decodedToken) {
-        return res.status(401).json({ error: "Invalid Apple idToken" });
-      }
+//       if (!decodedToken) {
+//         return res.status(401).json({ error: "Invalid Apple idToken" });
+//       }
 
-      // Extract user information from the Apple idToken
-      userData = {
-        id: decodedToken.payload.sub, // Apple user ID
-        email: decodedToken.payload.email, // Email (if available)
-        name: decodedToken.payload.name || '', // Full name (if available)
-      };
+//       // Extract user information from the Apple idToken
+//       userData = {
+//         id: decodedToken.payload.sub, // Apple user ID
+//         email: decodedToken.payload.email, // Email (if available)
+//         name: decodedToken.payload.name || '', // Full name (if available)
+//       };
       
-      // Apple may not provide a picture URL, set a default or leave empty
-      userData.picture = ''; 
+//       // Apple may not provide a picture URL, set a default or leave empty
+//       userData.picture = ''; 
 
-      response = { data: { idToken: idToken, localId: userData.id, email: userData.email, displayName: userData.name, photoUrl: userData.picture } };
+//       response = { data: { idToken: idToken, localId: userData.id, email: userData.email, displayName: userData.name, photoUrl: userData.picture } };
 
-    } else {
-      // For Google and Facebook login, we keep the previous flow
-      response = await axios.post(
-        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${process.env.FB_API_KEY}`,
-        {
-          postBody: `${tokenKey}=${idToken}&providerId=${provider}`,
-          requestUri: req.get("origin") || "http://localhost",
-          returnSecureToken: true,
-          returnIdpCredential: true,
-        }
-      );
-    }
+//     } else {
+//       // For Google and Facebook login, we keep the previous flow
+//       response = await axios.post(
+//         `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${process.env.FB_API_KEY}`,
+//         {
+//           postBody: `${tokenKey}=${idToken}&providerId=${provider}`,
+//           requestUri: req.get("origin") || "http://localhost",
+//           returnSecureToken: true,
+//           returnIdpCredential: true,
+//         }
+//       );
+//     }
 
-    const {
-      idToken: firebaseToken,
-      refreshToken,
-      localId,
-      email,
-      displayName,
-      photoUrl,
-    } = response.data;
+//     const {
+//       idToken: firebaseToken,
+//       refreshToken,
+//       localId,
+//       email,
+//       displayName,
+//       photoUrl,
+//     } = response.data;
 
-    const db = admin.firestore();
-    const userRef = db.collection("users").doc(localId);
-    const userDoc = await userRef.get();
+//     const db = admin.firestore();
+//     const userRef = db.collection("users").doc(localId);
+//     const userDoc = await userRef.get();
 
-    let wooCustomerId;
+//     let wooCustomerId;
 
-    if (!userDoc.exists) {
-      // New user — create WooCommerce customer
-      const [firstName, ...lastParts] = (displayName || "").trim().split(" ");
-      const lastName = lastParts.length ? lastParts.join(" ") : "";
+//     if (!userDoc.exists) {
+//       // New user — create WooCommerce customer
+//       const [firstName, ...lastParts] = (displayName || "").trim().split(" ");
+//       const lastName = lastParts.length ? lastParts.join(" ") : "";
 
-      try {
-        wooCustomerId = await createWooCommerceCustomer(
-          email,
-          firstName,
-          lastName,
-          email.split("@")[0]
-        );
-      } catch (wooError) {
-        console.error("WooCommerce customer creation failed:", wooError);
-      }
+//       try {
+//         wooCustomerId = await createWooCommerceCustomer(
+//           email,
+//           firstName,
+//           lastName,
+//           email.split("@")[0]
+//         );
+//       } catch (wooError) {
+//         console.error("WooCommerce customer creation failed:", wooError);
+//       }
 
-      const userData = {
-        email,
-        name: displayName,
-        picture: photoUrl,
-        status: "inactive",
-        paid: false,
-        wooCustomerId,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      };
+//       const userData = {
+//         email,
+//         name: displayName,
+//         picture: photoUrl,
+//         status: "inactive",
+//         paid: false,
+//         wooCustomerId,
+//         createdAt: admin.firestore.FieldValue.serverTimestamp(),
+//       };
 
-      try {
-        const result = await allocateTokensToUser(
-          localId,
-          "login",
-          "Login reward",
-          {}
-        );
-        console.log(result.message);
-      } catch (tokenError) {
-        console.error("Token allocation failed:", tokenError);
-      }
+//       try {
+//         const result = await allocateTokensToUser(
+//           localId,
+//           "login",
+//           "Login reward",
+//           {}
+//         );
+//         console.log(result.message);
+//       } catch (tokenError) {
+//         console.error("Token allocation failed:", tokenError);
+//       }
 
-      await userRef.set(userData);
+//       await userRef.set(userData);
 
-      // Send FCM push if token exists
-      const userRecord = await admin.auth().getUser(localId);
-      const fcmToken = userRecord.customClaims?.fcmToken;
-      if (fcmToken) {
-        await sendPushNotification(
-          fcmToken,
-          "Welcome to Runverse!",
-          "Your account has been created successfully. A store account has also been created for you."
-        );
-      }
+//       // Send FCM push if token exists
+//       const userRecord = await admin.auth().getUser(localId);
+//       const fcmToken = userRecord.customClaims?.fcmToken;
+//       if (fcmToken) {
+//         await sendPushNotification(
+//           fcmToken,
+//           "Welcome to Runverse!",
+//           "Your account has been created successfully. A store account has also been created for you."
+//         );
+//       }
 
-      // Send Email Notification
-      const mailOptions = {
-        from: process.env.EMAIL_USER,
-        to: email,
-        subject: "Welcome to Runverse",
-        html: `
-          <div style="font-family: Arial, sans-serif; color: #333;">
-            <h2>Welcome to Runverse!</h2>
-            <p>Thank you for registering at Runverse. We are excited to have you on board.</p>
-            <p>As part of your registration, a store account has also been created for you. You can explore exclusive products and offers anytime from the app.</p>
-            <br>
-            <p>Best regards,<br><strong>The Runverse Team</strong></p>
-          </div>
-        `,
-      };
-      await transporter.sendMail(mailOptions);
-    } else {
-      // Existing user — ensure WooCommerce ID
-      const userData = userDoc.data();
-      wooCustomerId = userData.wooCustomerId;
+//       // Send Email Notification
+//       const mailOptions = {
+//         from: process.env.EMAIL_USER,
+//         to: email,
+//         subject: "Welcome to Runverse",
+//         html: `
+//           <div style="font-family: Arial, sans-serif; color: #333;">
+//             <h2>Welcome to Runverse!</h2>
+//             <p>Thank you for registering at Runverse. We are excited to have you on board.</p>
+//             <p>As part of your registration, a store account has also been created for you. You can explore exclusive products and offers anytime from the app.</p>
+//             <br>
+//             <p>Best regards,<br><strong>The Runverse Team</strong></p>
+//           </div>
+//         `,
+//       };
+//       await transporter.sendMail(mailOptions);
+//     } else {
+//       // Existing user — ensure WooCommerce ID
+//       const userData = userDoc.data();
+//       wooCustomerId = userData.wooCustomerId;
 
-      if (!wooCustomerId) {
-        const [firstName, ...lastParts] = (
-          displayName || userData.name || ""
-        )
-          .trim()
-          .split(" ");
-        const lastName = lastParts.length ? lastParts.join(" ") : "";
+//       if (!wooCustomerId) {
+//         const [firstName, ...lastParts] = (
+//           displayName || userData.name || ""
+//         )
+//           .trim()
+//           .split(" ");
+//         const lastName = lastParts.length ? lastParts.join(" ") : "";
 
-        try {
-          wooCustomerId = await createWooCommerceCustomer(
-            email,
-            firstName,
-            lastName,
-            email.split("@")[0]
-          );
-          await userRef.update({ wooCustomerId });
-        } catch (wooError) {
-          console.error("WooCommerce customer creation failed:", wooError);
-        }
-      }
-    }
+//         try {
+//           wooCustomerId = await createWooCommerceCustomer(
+//             email,
+//             firstName,
+//             lastName,
+//             email.split("@")[0]
+//           );
+//           await userRef.update({ wooCustomerId });
+//         } catch (wooError) {
+//           console.error("WooCommerce customer creation failed:", wooError);
+//         }
+//       }
+//     }
 
-    return res.status(200).json({
-      message: "OAuth login successful",
-      uid: localId,
-      idToken: firebaseToken,
-      refreshToken,
-      wooCustomerId,
-    });
-  } catch (err) {
-    console.error("OAuth login error:", err.response?.data || err.message);
-    return res.status(401).json({
-      error: err.response?.data?.error?.message || "OAuth login failed",
-    });
-  }
-};
-
+//     return res.status(200).json({
+//       message: "OAuth login successful",
+//       uid: localId,
+//       idToken: firebaseToken,
+//       refreshToken,
+//       wooCustomerId,
+//     });
+//   } catch (err) {
+//     console.error("OAuth login error:", err.response?.data || err.message);
+//     return res.status(401).json({
+//       error: err.response?.data?.error?.message || "OAuth login failed",
+//     });
+//   }
+// };
 
 export async function logoutUser(req, res) {
   const { uid } = req.body;
