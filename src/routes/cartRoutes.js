@@ -421,13 +421,47 @@ router.get('/active-reward', async (req, res) => {
 // ---- EXISTING CART ROUTES (keep all your existing routes) ----
 
 // Add item to cart (simple or variation)
+// router.post('/items', async (req, res) => {
+//   try {
+//     const token = await ensureCartToken(req, res);
+//     const { id, quantity = 1, variation } = req.body || {};
+
+//     if (!id) return res.status(400).json({ message: 'Product id is required' });
+
+//     let variationArr = [];
+//     if (Array.isArray(variation)) {
+//       variationArr = variation;
+//     } else if (variation && typeof variation === 'object') {
+//       variationArr = Object.entries(variation).map(([attribute, value]) => ({ attribute, value }));
+//     }
+
+//     const r = await store.post(
+//       '/cart/add-item',
+//       { id, quantity, variation: variationArr },
+//       tokenHeader(token)
+//     );
+//     maybeRotateToken(req, res, r);
+//     res.json(r.data);
+//   } catch (e) {
+//     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+//   }
+// });
 router.post('/items', async (req, res) => {
+  console.log("🛒 [Add to Cart] Incoming request:", req.body);
+
   try {
+    // Step 1: Ensure cart token
     const token = await ensureCartToken(req, res);
+    console.log("🔑 [Cart Token] Retrieved token:", token ? "✅ Present" : "❌ Missing");
+
     const { id, quantity = 1, variation } = req.body || {};
 
-    if (!id) return res.status(400).json({ message: 'Product id is required' });
+    if (!id) {
+      console.error("❌ Missing product id in request");
+      return res.status(400).json({ message: 'Product id is required' });
+    }
 
+    // Step 2: Prepare variation data
     let variationArr = [];
     if (Array.isArray(variation)) {
       variationArr = variation;
@@ -435,17 +469,47 @@ router.post('/items', async (req, res) => {
       variationArr = Object.entries(variation).map(([attribute, value]) => ({ attribute, value }));
     }
 
+    console.log("🧩 [Variation Data]:", variationArr);
+
+    // Step 3: Send request to WooCommerce Store API
+    console.log("🌐 [WooCommerce API] Sending POST /cart/add-item ...");
+
     const r = await store.post(
       '/cart/add-item',
       { id, quantity, variation: variationArr },
       tokenHeader(token)
     );
+
+    console.log("✅ [WooCommerce Response] Status:", r.status);
+    console.log("🧾 [WooCommerce Response] Data:", r.data);
+
+    // Step 4: Rotate token if needed
     maybeRotateToken(req, res, r);
-    res.json(r.data);
+    console.log("🔄 [Cart Token] Checked and rotated if required");
+
+    // Step 5: Respond to frontend
+    return res.status(200).json(r.data);
+
   } catch (e) {
-    res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
+    console.error("💥 [Add to Cart] Error caught:");
+    if (e.response) {
+      console.error("🧨 WooCommerce responded with error:", {
+        status: e.response.status,
+        data: e.response.data,
+      });
+      return res
+        .status(e.response.status)
+        .json(e.response.data || { message: "WooCommerce error occurred" });
+    } else if (e.request) {
+      console.error("📡 No response from WooCommerce:", e.request);
+      return res.status(504).json({ message: "No response from WooCommerce server" });
+    } else {
+      console.error("⚙️ Internal error:", e.message);
+      return res.status(500).json({ message: e.message });
+    }
   }
 });
+
 
 // Update item quantity
 router.post('/items/qty', async (req, res) => {
