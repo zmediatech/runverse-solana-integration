@@ -118,7 +118,7 @@ app.use('/api/cart', cartRoutes);
 
 // Health check
 app.get('/', (req, res) => {
-  res.send('Welcome to the RunVerse API (Firebase + MongoDB + Contabo) 4.2');
+  res.send('Welcome to the RunVerse API (Firebase + MongoDB + Contabo) 4.3');
 });
 
 // Error handling middleware
