@@ -34,7 +34,8 @@ const wc = axios.create({
 // ---- helpers ----
 const tokenHeader = (token) => ({ headers: { 'Cart-Token': token || '' } });
 
-const isProd = process.env.NODE_ENV === 'production';
+// const isProd = process.env.NODE_ENV === 'production';
+const isProd = true; // Always treat as production for cookie settings
 
 // function setTokenCookie(res, token) {
 //   if (!token) return;
@@ -49,7 +50,8 @@ const isProd = process.env.NODE_ENV === 'production';
 function setTokenCookie(res, token) {
   if (!token) return;
   
-  const isProd = process.env.NODE_ENV === 'production';
+  // const isProd = process.env.NODE_ENV === 'production';
+  const isProd = true; // Always treat as production for cookie settings
   
   const cookieOptions = {
     httpOnly: true,
