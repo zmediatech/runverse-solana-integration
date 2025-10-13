@@ -36,14 +36,44 @@ const tokenHeader = (token) => ({ headers: { 'Cart-Token': token || '' } });
 
 const isProd = process.env.NODE_ENV === 'production';
 
+// function setTokenCookie(res, token) {
+//   if (!token) return;
+//   res.cookie('cart_token', token, {
+//     httpOnly: true,
+//     sameSite: isProd ? 'none' : 'lax',
+//     secure: isProd,
+//     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+//   });
+// }
+
 function setTokenCookie(res, token) {
   if (!token) return;
-  res.cookie('cart_token', token, {
+  
+  const isProd = process.env.NODE_ENV === 'production';
+  
+  const cookieOptions = {
     httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+  };
+
+  if (isProd) {
+    // Production settings for cross-origin
+    cookieOptions.sameSite = 'none';
+    cookieOptions.secure = true; // REQUIRED for sameSite: 'none'
+    // Optionally set domain if needed
+    // cookieOptions.domain = '.yourdomain.com'; 
+  } else {
+    // Development settings
+    cookieOptions.sameSite = 'lax';
+    cookieOptions.secure = false;
+  }
+  
+  console.log('[COOKIE] Setting cart_token cookie:', {
+    token: token.substring(0, 10) + '...',
+    options: cookieOptions
   });
+  
+  res.cookie('cart_token', token, cookieOptions);
 }
 
 async function ensureCartToken(req, res) {
@@ -321,7 +351,6 @@ router.get('/', async (req, res) => {
   }
 });
 
-
 // Apply reward to cart session
 router.post('/apply-reward', async (req, res) => {
   try {
@@ -509,7 +538,6 @@ router.post('/items', async (req, res) => {
     }
   }
 });
-
 
 // Update item quantity
 router.post('/items/qty', async (req, res) => {

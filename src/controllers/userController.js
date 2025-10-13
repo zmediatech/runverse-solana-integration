@@ -101,7 +101,7 @@ export async function requestPasswordResetOTP(req, res) {
           </div>
 
           <div style="background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 4px;">
-            <p style="margin: 0; color: #856404;"><strong>⚠️ Security Notice:</strong></p>
+            <p style="margin: 0; color: #856404;"><strong>Security Notice:</strong></p>
             <ul style="margin: 10px 0; padding-left: 20px; color: #856404;">
               <li>Never share this OTP with anyone</li>
               <li>Runverse staff will never ask for your OTP</li>
