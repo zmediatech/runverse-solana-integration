@@ -69,9 +69,10 @@ const corsOptions = {
     'X-Requested-With',
     'Accept',
     'Origin',
-    'Cart-Token' // For WooCommerce cart functionality
+    'Cart-Token',
+    'Reward-Token' // For WooCommerce cart functionality
   ],
-  exposedHeaders: ['Cart-Token'], // Expose cart token header to frontend
+  exposedHeaders: ['Cart-Token', 'Reward-Token'], // Expose cart token header to frontend
 };
 
 // Apply CORS

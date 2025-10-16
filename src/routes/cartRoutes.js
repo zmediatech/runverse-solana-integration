@@ -1204,7 +1204,8 @@ import stripe from '../config/stripe.js';
 import { 
   getRewardSession, 
   updateRewardSession, 
-  getRewardByCartToken 
+  getRewardByCartToken,
+  verifyRewardToken 
 } from '../utils/rewardSession.js';
 
 const router = express.Router();
@@ -1473,9 +1474,18 @@ function recalculateCartTotals(cart) {
 }
 
 // ---- REWARD MIDDLEWARE ----
-router.use(async (req, res, next) => {
-  if (req.method === 'GET' && (req.path === '/' || req.path.startsWith('/cart'))) {
+router.get('/', async (req, res, next) => {
+  if (
+    req.method === 'GET' &&
+    (
+      req.path === '/' ||
+      req.path.startsWith('/cart') ||
+      req.path.startsWith('/checkout')
+    )
+  ) {
     try {
+      console.log('[REWARD MIDDLEWARE] Triggered for path:', req.path);
+
       const token = getTokenFromRequest(req);
       if (!token) return next();
       
@@ -1488,7 +1498,7 @@ router.use(async (req, res, next) => {
 
       const originalJson = res.json;
       res.json = function(data) {
-        if (data && data.items && Array.isArray(data.items)) {
+        if (data && typeof data === 'object' && Array.isArray(data.items)) {
           console.log('[REWARD MIDDLEWARE] Modifying cart response with reward data');
           
           const modifiedData = applyRewardToCart(data, activeReward.rewardData);
@@ -1522,6 +1532,15 @@ router.get('/', async (req, res) => {
     const token = await ensureCartToken(req, res);
     const r = await store.get('/cart', tokenHeader(token));
     maybeRotateToken(req, res, r);
+    const rewardToken = req.headers['reward-token'];
+    if (rewardToken) {
+      const rewardData = verifyRewardToken(rewardToken);
+      if (rewardData) {
+        console.log('[JWT] Applying reward to cart from token:', rewardData);
+        r.data = applyRewardToCart(r.data, rewardData);
+      }
+    }
+
     res.json(r.data);
   } catch (e) {
     console.error('[GET CART] Error:', e);
@@ -1782,6 +1801,15 @@ router.get('/checkout', async (req, res) => {
     const token = await ensureCartToken(req, res);
     const r = await store.get('/checkout', tokenHeader(token));
     maybeRotateToken(req, res, r);
+    const rewardToken = req.headers['reward-token'];
+    if (rewardToken) {
+      const rewardData = verifyRewardToken(rewardToken);
+      if (rewardData) {
+        console.log('[JWT] Applying reward during checkout:', rewardData.type);
+        r.data = applyRewardToCart(r.data, rewardData);
+      }
+    }
+
     res.json(r.data);
   } catch (e) {
     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
@@ -1798,6 +1826,15 @@ router.put('/checkout', async (req, res) => {
       { ...tokenHeader(token), params: { __experimental_calc_totals: true } }
     );
     maybeRotateToken(req, res, r);
+    const rewardToken = req.headers['reward-token'];
+    if (rewardToken) {
+      const rewardData = verifyRewardToken(rewardToken);
+      if (rewardData) {
+        console.log('[JWT] Applying reward during checkout:', rewardData.type);
+        r.data = applyRewardToCart(r.data, rewardData);
+      }
+    }
+
     res.json(r.data);
   } catch (e) {
     res.status(e.response?.status || 500).json(e.response?.data || { message: e.message });
@@ -1837,6 +1874,14 @@ router.post('/checkout/intent', async (req, res) => {
   try {
     const token = await ensureCartToken(req, res);
     const cartRes = await store.get('/cart', tokenHeader(token));
+    const rewardToken = req.headers['reward-token'];
+    if (rewardToken) {
+      const rewardData = verifyRewardToken(rewardToken);
+      if (rewardData) {
+        console.log('[JWT] Applying reward before PaymentIntent:', rewardData.type);
+        cartRes.data = applyRewardToCart(cartRes.data, rewardData);
+      }
+    }
     maybeRotateToken(req, res, cartRes);
 
     const cart = cartRes.data;

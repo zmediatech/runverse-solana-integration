@@ -7,7 +7,8 @@ import {
   generateSessionId, 
   storeRewardSession, 
   getRewardSession,
-  clearRewardSession 
+  clearRewardSession,
+  createRewardToken
 } from '../utils/rewardSession.js';
 
 dotenv.config();
@@ -52,6 +53,11 @@ export const activateReward = async (req, res) => {
       console.warn(`[activateReward] Reward not found in DB: rewardId=${rewardId}`);
       return res.status(404).json({ error: 'Reward not found' });
     }
+    if (rewardData.type === 'free_item') {
+      rewardData.discountPercentage = 100;
+      console.log(`[activateReward] Reward fetched: ${rewardData}`);
+    }
+    console.log(`[activateReward] Reward fetched: ${rewardData}`);
 
     // Create reward session (15 minutes)
     const sessionId = generateSessionId();
@@ -77,11 +83,14 @@ export const activateReward = async (req, res) => {
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     console.log(`[activateReward] User rewards updated for uid=${uid}`);
+    const rewardToken = createRewardToken(rewardData);
 
     // Return session info to client
     res.json({
+      success: true,
       sessionId,
       rewardData,
+      rewardToken,
       expiresAt: rewardSession.expiresAt,
       redirectTo: getRedirectDestination(rewardData.type)
     });

@@ -1,6 +1,9 @@
 
 // Fixed rewardSession.js - Session management utility
 import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
+
+const REWARD_SECRET = process.env.REWARD_SECRET
 
 // In-memory store for active reward sessions (use Redis in production)
 const activeRewardSessions = new Map();
@@ -105,4 +108,21 @@ export function debugActiveSessions() {
     });
   }
   console.log('=== END DEBUG ===');
+}
+
+export function createRewardToken(rewardData) {
+  const payload = {
+    ...rewardData,
+    exp: Math.floor(Date.now() / 1000) + 15 * 60, // 15 min
+  };
+  return jwt.sign(payload, REWARD_SECRET);
+}
+
+export function verifyRewardToken(token) {
+  try {
+    return jwt.verify(token, REWARD_SECRET);
+  } catch (e) {
+    console.error('[verifyRewardToken] Invalid token', e.message);
+    return null;
+  }
 }
