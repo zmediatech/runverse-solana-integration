@@ -325,7 +325,7 @@ export const withdrawTokens = async (req, res) => {
     wallet.transactions.push({
       type: 'debit',
       amount,
-      description: (description ? description + ' - ' : '') + `Withdrawn to ${walletAddress} (SOL tx: ${signature})`,
+      description: (description) ? description : 'Tokens withdrawn',
       timestamp: new Date(),
       solTxSignature: signature,  // Optional: Store separately for easy querying
     });
