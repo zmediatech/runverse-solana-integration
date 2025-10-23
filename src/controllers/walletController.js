@@ -160,6 +160,11 @@
 // // };
 
 import Wallet from '../models/Wallet.js';
+import * as web3 from '@solana/web3.js';
+// Load main wallet keypair from env (base58 private key)
+const mainSecret = JSON.parse(process.env.MAIN_WALLET_SECRET);
+const mainKeypair = web3.Keypair.fromSecretKey(new Uint8Array(mainSecret));
+const connection = new web3.Connection(process.env.SOLANA_RPC_URL, 'confirmed');
 
 // ✅ Create wallet for a user
 export const createWallet = async (uid) => {
@@ -231,11 +236,44 @@ export const addTokens = async (uid, amount, description) => {
 };
 
 // ✅ Submit withdrawal request (does NOT deduct balance yet)
-export const withdrawTokens = async (req, res) => {
-  const { uid, amount, description } = req.body;
+// export const withdrawTokens = async (req, res) => {
+//   const { uid, amount, description } = req.body;
 
-  if (!uid || !amount) {
-    return res.status(400).json({ error: 'User ID and amount are required' });
+//   if (!uid || !amount) {
+//     return res.status(400).json({ error: 'User ID and amount are required' });
+//   }
+
+//   try {
+//     const wallet = await Wallet.findOne({ uid });
+//     if (!wallet) return res.status(404).json({ error: 'Wallet not found' });
+
+//     const currentBalance = wallet.balance;
+//     if (currentBalance < amount) {
+//       return res.status(400).json({ error: 'Insufficient balance' });
+//     }
+
+//     wallet.transactions.push({
+//       type: 'debit',
+//       amount,
+//       description: (description ? description + ' - ' : '') + 'Pending for approval',
+//       timestamp: new Date(),
+//     });
+
+//     wallet.updatedAt = new Date();
+//     await wallet.save();
+
+//     res.json({ message: 'Withdrawal request submitted and pending approval' });
+//   } catch (error) {
+//     console.error('Withdraw tokens error:', error);
+//     res.status(500).json({ error: error.message || 'Internal Server Error' });
+//   }
+// };
+// ✅ Withdraw tokens (deducts balance, transfers SOL on devnet, records tx)
+export const withdrawTokens = async (req, res) => {
+  const { uid, amount, description, walletAddress } = req.body;
+
+  if (!uid || !amount || !walletAddress) {
+    return res.status(400).json({ error: 'User ID, amount, and wallet address are required' });
   }
 
   try {
@@ -243,21 +281,58 @@ export const withdrawTokens = async (req, res) => {
     if (!wallet) return res.status(404).json({ error: 'Wallet not found' });
 
     const currentBalance = wallet.balance;
+    
     if (currentBalance < amount) {
       return res.status(400).json({ error: 'Insufficient balance' });
     }
 
+    // Validate user's Solana address
+    let toPubkey;
+    try {
+      toPubkey = new web3.PublicKey(walletAddress);
+    } catch (error) {
+      return res.status(400).json({ error: 'Invalid Solana wallet address' });
+    }
+
+    // Calculate SOL amount (amount / 1000) in lamports (1 SOL = 1e9 lamports)
+    const solAmount = amount / 1000;
+    const lamports = Math.floor(solAmount * web3.LAMPORTS_PER_SOL);  // Use floor to avoid fractional lamports
+
+    if (lamports <= 0) {
+      return res.status(400).json({ error: 'Amount too small to transfer' });
+    }
+
+    // Create transfer transaction
+    const transaction = new web3.Transaction().add(
+      web3.SystemProgram.transfer({
+        fromPubkey: mainKeypair.publicKey,
+        toPubkey,
+        lamports,
+      })
+    );
+
+    // Sign and send
+    const signature = await web3.sendAndConfirmTransaction(
+      connection,
+      transaction,
+      [mainKeypair]
+    );
+
+    // If successful, deduct from app balance and record
+    const newBalance = currentBalance - amount;
+    wallet.balance = newBalance;
+    wallet.updatedAt = new Date();
     wallet.transactions.push({
       type: 'debit',
       amount,
-      description: (description ? description + ' - ' : '') + 'Pending for approval',
+      description: (description ? description + ' - ' : '') + `Withdrawn to ${walletAddress} (SOL tx: ${signature})`,
       timestamp: new Date(),
+      solTxSignature: signature,  // Optional: Store separately for easy querying
     });
 
-    wallet.updatedAt = new Date();
     await wallet.save();
 
-    res.json({ message: 'Withdrawal request submitted and pending approval' });
+    res.json({ message: 'Withdrawal successful', txSignature: signature });
   } catch (error) {
     console.error('Withdraw tokens error:', error);
     res.status(500).json({ error: error.message || 'Internal Server Error' });
