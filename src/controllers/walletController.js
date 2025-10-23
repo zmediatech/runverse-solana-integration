@@ -294,9 +294,8 @@ export const withdrawTokens = async (req, res) => {
       return res.status(400).json({ error: 'Invalid Solana wallet address' });
     }
 
-    // Calculate SOL amount (amount / 1000) in lamports (1 SOL = 1e9 lamports)
-    const solAmount = amount / 1000;
-    const lamports = Math.floor(solAmount * web3.LAMPORTS_PER_SOL);  // Use floor to avoid fractional lamports
+    // Calculate SOL amount (amount) in lamports (1 SOL = 1e9 lamports)
+    const lamports = Math.floor(amount * web3.LAMPORTS_PER_SOL);  // Use floor to avoid fractional lamports
 
     if (lamports <= 0) {
       return res.status(400).json({ error: 'Amount too small to transfer' });
