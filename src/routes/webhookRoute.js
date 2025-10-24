@@ -207,7 +207,27 @@ router.post('/webhook', async (req, res) => {
     }
 
     try {
-      if (packageId) {
+      if (premiumOnly) {
+        console.log(`Processing premium-only subscription for UID ${firebaseUID}`);
+
+        await admin.firestore().collection('users').doc(firebaseUID).set(
+          {
+            type: 'premium',
+            status: 'active',
+            paid: true,
+            payment_data: {
+              stripe_payment_intent_id: paymentIntent.id,
+              amount_total: Number(paymentIntent.amount),
+              currency: paymentIntent.currency,
+              payment_status: paymentIntent.status,
+              paid_at: admin.firestore.FieldValue.serverTimestamp(),
+            },
+          },
+          { merge: true }
+        );
+
+        console.log(`✅ Premium subscription activated for UID ${firebaseUID}`);
+      } else if (packageId) {
         const pkg = await Package.findById(packageId);
         if (!pkg) {
           console.warn(`Package with ID ${packageId} not found`);

@@ -536,62 +536,62 @@ export const payWithWallet = async (req, res) => {
   }
 };
 
-export const createPaymentSheet = async (req, res) => {
-  const { uid, packageId } = req.body;
-  if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });
+// export const createPaymentSheet = async (req, res) => {
+//   const { uid, packageId } = req.body;
+//   if (!uid || !packageId) return res.status(400).json({ error: 'UID and packageId are required' });
 
-  try {
-    const pkg = await Package.findById(packageId);
-    if (!pkg || pkg.status !== 'active') {
-      return res.status(400).json({ error: 'Invalid or inactive package' });
-    }
+//   try {
+//     const pkg = await Package.findById(packageId);
+//     if (!pkg || pkg.status !== 'active') {
+//       return res.status(400).json({ error: 'Invalid or inactive package' });
+//     }
 
-    const { name, distance, price, type } = pkg;
+//     const { name, distance, price, type } = pkg;
 
-    let customerId;
-    const userDoc = await admin.firestore().collection('users').doc(uid).get();
-    if (userDoc.exists && userDoc.data().stripeCustomerId) {
-      customerId = userDoc.data().stripeCustomerId;
-    } else {
-      const customer = await stripe.customers.create({
-        email: (await admin.auth().getUser(uid)).email,
-        metadata: { firebaseUID: uid },
-      });
-      customerId = customer.id;
-      await admin.firestore().collection('users').doc(uid).set(
-        { stripeCustomerId: customerId },
-        { merge: true }
-      );
-    }
+//     let customerId;
+//     const userDoc = await admin.firestore().collection('users').doc(uid).get();
+//     if (userDoc.exists && userDoc.data().stripeCustomerId) {
+//       customerId = userDoc.data().stripeCustomerId;
+//     } else {
+//       const customer = await stripe.customers.create({
+//         email: (await admin.auth().getUser(uid)).email,
+//         metadata: { firebaseUID: uid },
+//       });
+//       customerId = customer.id;
+//       await admin.firestore().collection('users').doc(uid).set(
+//         { stripeCustomerId: customerId },
+//         { merge: true }
+//       );
+//     }
 
-    const ephemeralKey = await stripe.ephemeralKeys.create(
-      { customer: customerId },
-      { apiVersion: '2024-04-10' }
-    );
+//     const ephemeralKey = await stripe.ephemeralKeys.create(
+//       { customer: customerId },
+//       { apiVersion: '2024-04-10' }
+//     );
 
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: price,
-      currency: 'usd',
-      customer: customerId,
-      metadata: {
-        firebaseUID: uid,
-        packageId,
-        packageName: name,
-        type,
-      },
-    });
+//     const paymentIntent = await stripe.paymentIntents.create({
+//       amount: price,
+//       currency: 'usd',
+//       customer: customerId,
+//       metadata: {
+//         firebaseUID: uid,
+//         packageId,
+//         packageName: name,
+//         type,
+//       },
+//     });
 
-    res.status(200).json({
-      paymentIntent: paymentIntent.client_secret,
-      ephemeralKey: ephemeralKey.secret,
-      customer: customerId,
-      paymentIntentId: paymentIntent.id,
-    });
-  } catch (err) {
-    console.error('Stripe PaymentSheet setup error:', err);
-    res.status(500).json({ error: 'Payment sheet creation failed' });
-  }
-};
+//     res.status(200).json({
+//       paymentIntent: paymentIntent.client_secret,
+//       ephemeralKey: ephemeralKey.secret,
+//       customer: customerId,
+//       paymentIntentId: paymentIntent.id,
+//     });
+//   } catch (err) {
+//     console.error('Stripe PaymentSheet setup error:', err);
+//     res.status(500).json({ error: 'Payment sheet creation failed' });
+//   }
+// };
 
 // router.post('/createCheckoutSession', async (req, res) => {
 //   const { uid, packageId } = req.body;
@@ -655,6 +655,86 @@ export const createPaymentSheet = async (req, res) => {
 //     res.status(500).json({ error: 'Checkout session creation failed' });
 //   }
 // });
+export const createPaymentSheet = async (req, res) => {
+  const { uid, packageId, premiumOnly } = req.body;
+  
+  // Validate input - either packageId or premiumOnly must be provided
+  if (!uid || (!packageId && !premiumOnly)) {
+    return res.status(400).json({ error: 'UID and either packageId or premiumOnly flag are required' });
+  }
+
+  try {
+    let price, name, type, metadata;
+
+    // Handle premium-only subscription (no package)
+    if (premiumOnly) {
+      // Set your premium subscription price here (in cents)
+      price = 999; // Example: $9.99
+      name = 'Premium Subscription';
+      type = 'premium';
+      metadata = {
+        firebaseUID: uid,
+        premiumOnly: 'true',
+        type: 'premium',
+      };
+    } else {
+      // Original package flow
+      const pkg = await Package.findById(packageId);
+      if (!pkg || pkg.status !== 'active') {
+        return res.status(400).json({ error: 'Invalid or inactive package' });
+      }
+
+      price = pkg.price;
+      name = pkg.name;
+      type = pkg.type;
+      metadata = {
+        firebaseUID: uid,
+        packageId,
+        packageName: name,
+        type,
+      };
+    }
+
+    // Get or create Stripe customer
+    let customerId;
+    const userDoc = await admin.firestore().collection('users').doc(uid).get();
+    if (userDoc.exists && userDoc.data().stripeCustomerId) {
+      customerId = userDoc.data().stripeCustomerId;
+    } else {
+      const customer = await stripe.customers.create({
+        email: (await admin.auth().getUser(uid)).email,
+        metadata: { firebaseUID: uid },
+      });
+      customerId = customer.id;
+      await admin.firestore().collection('users').doc(uid).set(
+        { stripeCustomerId: customerId },
+        { merge: true }
+      );
+    }
+
+    const ephemeralKey = await stripe.ephemeralKeys.create(
+      { customer: customerId },
+      { apiVersion: '2024-04-10' }
+    );
+
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: price,
+      currency: 'usd',
+      customer: customerId,
+      metadata,
+    });
+
+    res.status(200).json({
+      paymentIntent: paymentIntent.client_secret,
+      ephemeralKey: ephemeralKey.secret,
+      customer: customerId,
+      paymentIntentId: paymentIntent.id,
+    });
+  } catch (err) {
+    console.error('Stripe PaymentSheet setup error:', err);
+    res.status(500).json({ error: 'Payment sheet creation failed' });
+  }
+};
 
 export const createCheckoutSession = async (req, res) => {
   const { uid, packageId, successUrl, cancelUrl } = req.body;
